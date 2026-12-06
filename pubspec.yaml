@@ -1,7 +1,7 @@
 name: musebox_mobile
-description: MuseBox Native Android Client — Multi-Account Muse Command Hub
+description: MuseBox Native Android Client — OLED Monochrome Multi-Account Command Hub
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
@@ -12,6 +12,7 @@ dependencies:
   http: ^1.2.2
   web_socket_channel: ^3.0.1
   shared_preferences: ^2.3.2
+  flutter_displaymode: ^0.6.0
 
 dev_dependencies:
   flutter_test:

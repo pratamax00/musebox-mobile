@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../api_client.dart';
+import '../widgets/musebox_logo.dart';
 
 class SetupScreen extends StatefulWidget {
   final MuseBoxClient client;
@@ -11,7 +13,7 @@ class SetupScreen extends StatefulWidget {
 
 class _SetupScreenState extends State<SetupScreen> {
   late final TextEditingController _urlCtrl;
-  final TextEditingController _userCtrl = TextEditingController(text: 'adit');
+  final TextEditingController _userCtrl = TextEditingController();
   final TextEditingController _passCtrl = TextEditingController();
   final TextEditingController _tokenCtrl = TextEditingController();
 
@@ -22,7 +24,9 @@ class _SetupScreenState extends State<SetupScreen> {
   @override
   void initState() {
     super.initState();
-    _urlCtrl = TextEditingController(text: widget.client.baseUrl);
+    _urlCtrl = TextEditingController(
+      text: widget.client.baseUrl.isNotEmpty ? widget.client.baseUrl : 'http://192.168.1.100:8105',
+    );
   }
 
   @override
@@ -35,6 +39,7 @@ class _SetupScreenState extends State<SetupScreen> {
   }
 
   Future<void> _submit() async {
+    HapticFeedback.lightImpact();
     setState(() {
       _busy = true;
       _error = null;
@@ -60,155 +65,314 @@ class _SetupScreenState extends State<SetupScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final cardBg = isDark ? const Color(0xFF141414) : Colors.white;
+    final borderCol = isDark ? const Color(0xFF242424) : const Color(0xFFE2E8F0);
+    final inputBg = isDark ? const Color(0xFF0A0A0A) : const Color(0xFFF8FAFC);
+    final muted = isDark ? const Color(0xFF8E8E93) : const Color(0xFF64748B);
+
     return Scaffold(
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
-              child: Card(
-                elevation: 0,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(20),
-                  side: BorderSide(color: cs.outlineVariant),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
                     children: [
-                      Row(
-                        children: [
-                          Container(
-                            width: 42,
-                            height: 42,
-                            decoration: BoxDecoration(
-                              gradient: const LinearGradient(
-                                colors: [Color(0xFF2563EB), Color(0xFF0EA5E9)],
-                              ),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            alignment: Alignment.center,
-                            child: const Text(
-                              'M',
+                      const MuseBoxLogo(size: 46, borderRadius: 13),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'MUSEBOX',
                               style: TextStyle(
-                                color: Colors.white,
+                                fontSize: 22,
                                 fontWeight: FontWeight.w800,
-                                fontSize: 20,
+                                letterSpacing: 0.6,
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'MuseBox Mobile',
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleLarge
-                                      ?.copyWith(fontWeight: FontWeight.w800),
-                                ),
-                                Text(
-                                  'Hubungkan ke Homeserver Vio',
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
-                              ],
+                            Text(
+                              'Hubungkan ke Server MuseBox',
+                              style: TextStyle(fontSize: 12.5, color: muted),
                             ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 20),
-                      SegmentedButton<bool>(
-                        segments: const [
-                          ButtonSegment(value: false, label: Text('Login Akun')),
-                          ButtonSegment(value: true, label: Text('API Token')),
-                        ],
-                        selected: {_useTokenMode},
-                        onSelectionChanged: (s) => setState(() => _useTokenMode = s.first),
-                      ),
-                      const SizedBox(height: 16),
-                      TextField(
-                        controller: _urlCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'URL Server MuseBox',
-                          hintText: 'http://192.168.31.254:8105',
-                          border: OutlineInputBorder(),
-                          prefixIcon: Icon(Icons.dns_outlined),
-                        ),
-                        keyboardType: TextInputType.url,
-                      ),
-                      const SizedBox(height: 12),
-                      if (!_useTokenMode) ...[
-                        TextField(
-                          controller: _userCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'Username Owner',
-                            border: OutlineInputBorder(),
-                            prefixIcon: Icon(Icons.person_outline),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _passCtrl,
-                          obscureText: true,
-                          decoration: const InputDecoration(
-                            labelText: 'Password',
-                            border: OutlineInputBorder(),
-                            prefixIcon: Icon(Icons.lock_outline),
-                          ),
-                          onSubmitted: (_) => _busy ? null : _submit(),
-                        ),
-                      ] else ...[
-                        TextField(
-                          controller: _tokenCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'Bearer Token (mbx_...)',
-                            hintText: 'Buat di Web MuseBox -> Konektor & API',
-                            border: OutlineInputBorder(),
-                            prefixIcon: Icon(Icons.vpn_key_outlined),
-                          ),
-                          onSubmitted: (_) => _busy ? null : _submit(),
-                        ),
-                      ],
-                      if (_error != null) ...[
-                        const SizedBox(height: 12),
-                        Container(
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: cs.errorContainer,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            _error!,
-                            style: TextStyle(color: cs.onErrorContainer, fontSize: 12.5),
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 18),
-                      FilledButton.icon(
-                        onPressed: _busy ? null : _submit,
-                        icon: _busy
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                              )
-                            : const Icon(Icons.login_rounded),
-                        label: Text(_busy ? 'Menyambungkan...' : 'Masuk ke MuseBox'),
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size.fromHeight(48),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ],
                         ),
                       ),
                     ],
                   ),
-                ),
+                  const SizedBox(height: 22),
+                  Container(
+                    padding: const EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      color: cardBg,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: borderCol),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(4),
+                          decoration: BoxDecoration(
+                            color: inputBg,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: borderCol),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: _SegBtn(
+                                  label: 'Login Akun',
+                                  active: !_useTokenMode,
+                                  isDark: isDark,
+                                  onTap: () => setState(() => _useTokenMode = false),
+                                ),
+                              ),
+                              Expanded(
+                                child: _SegBtn(
+                                  label: 'API Token',
+                                  active: _useTokenMode,
+                                  isDark: isDark,
+                                  onTap: () => setState(() => _useTokenMode = true),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+                        _FieldLabel('URL SERVER MUSEBOX', muted),
+                        const SizedBox(height: 6),
+                        TextField(
+                          controller: _urlCtrl,
+                          keyboardType: TextInputType.url,
+                          decoration: _inputDeco(
+                            hint: 'http://100.x.x.x:8105 atau https://...',
+                            bg: inputBg,
+                            border: borderCol,
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        if (!_useTokenMode) ...[
+                          _FieldLabel('USERNAME OWNER', muted),
+                          const SizedBox(height: 6),
+                          TextField(
+                            controller: _userCtrl,
+                            decoration: _inputDeco(
+                              hint: 'Masukkan username',
+                              bg: inputBg,
+                              border: borderCol,
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          _FieldLabel('PASSWORD', muted),
+                          const SizedBox(height: 6),
+                          TextField(
+                            controller: _passCtrl,
+                            obscureText: true,
+                            decoration: _inputDeco(
+                              hint: 'Masukkan password',
+                              bg: inputBg,
+                              border: borderCol,
+                            ),
+                            onSubmitted: (_) => _busy ? null : _submit(),
+                          ),
+                        ] else ...[
+                          _FieldLabel('BEARER TOKEN (MBX_...)', muted),
+                          const SizedBox(height: 6),
+                          TextField(
+                            controller: _tokenCtrl,
+                            decoration: _inputDeco(
+                              hint: 'Tempel token dari Web -> Konektor & API',
+                              bg: inputBg,
+                              border: borderCol,
+                            ),
+                            onSubmitted: (_) => _busy ? null : _submit(),
+                          ),
+                        ],
+                        if (_error != null) ...[
+                          const SizedBox(height: 14),
+                          Container(
+                            padding: const EdgeInsets.all(11),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFEF4444).withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: const Color(0xFFEF4444).withValues(alpha: 0.35),
+                              ),
+                            ),
+                            child: Text(
+                              _error!,
+                              style: const TextStyle(
+                                color: Color(0xFFEF4444),
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 20),
+                        FilledButton(
+                          onPressed: _busy ? null : _submit,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: isDark ? Colors.white : const Color(0xFF0F172A),
+                            foregroundColor: isDark ? Colors.black : Colors.white,
+                            minimumSize: const Size.fromHeight(48),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          child: _busy
+                              ? SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: isDark ? Colors.black : Colors.white,
+                                  ),
+                                )
+                              : const Text(
+                                  'Masuk ke MuseBox',
+                                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                                ),
+                        ),
+                        const SizedBox(height: 14),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: isDark ? const Color(0xFF0C1610) : const Color(0xFFF0FDF4),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: isDark ? const Color(0xFF1F3D2B) : const Color(0xFFBBF7D0),
+                            ),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                width: 7,
+                                height: 7,
+                                margin: const EdgeInsets.only(top: 5, right: 8),
+                                decoration: const BoxDecoration(
+                                  color: Color(0xFF22C55E),
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              Expanded(
+                                child: Text(
+                                  'Mendukung LAN, Tailscale VPN, maupun domain HTTPS. Login akun otomatis mencetak Bearer token perangkat.',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    height: 1.38,
+                                    color: isDark ? const Color(0xFFA3A3A3) : const Color(0xFF166534),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  Text(
+                    'MuseBox v1.1 • Rust Axum API + Flutter 120fps',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 11, color: muted),
+                  ),
+                ],
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  InputDecoration _inputDeco({
+    required String hint,
+    required Color bg,
+    required Color border,
+  }) {
+    return InputDecoration(
+      hintText: hint,
+      isDense: true,
+      filled: true,
+      fillColor: bg,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(color: border),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(color: border),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(color: Color(0xFF737373)),
+      ),
+    );
+  }
+}
+
+class _FieldLabel extends StatelessWidget {
+  final String text;
+  final Color color;
+  const _FieldLabel(this.text, this.color);
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      text,
+      style: TextStyle(
+        fontSize: 11,
+        fontWeight: FontWeight.w700,
+        letterSpacing: 0.4,
+        color: color,
+      ),
+    );
+  }
+}
+
+class _SegBtn extends StatelessWidget {
+  final String label;
+  final bool active;
+  final bool isDark;
+  final VoidCallback onTap;
+
+  const _SegBtn({
+    required this.label,
+    required this.active,
+    required this.isDark,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(vertical: 9),
+        decoration: BoxDecoration(
+          color: active ? (isDark ? Colors.white : const Color(0xFF0F172A)) : Colors.transparent,
+          borderRadius: BorderRadius.circular(9),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+            color: active
+                ? (isDark ? Colors.black : Colors.white)
+                : (isDark ? const Color(0xFF8E8E93) : const Color(0xFF64748B)),
           ),
         ),
       ),

@@ -4,6 +4,7 @@
 .pub/
 build/
 dist/
+design/
 android/
 ios/
 linux/

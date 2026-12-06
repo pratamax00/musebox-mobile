@@ -7,13 +7,13 @@ import 'package:web_socket_channel/io.dart';
 import 'models.dart';
 
 class MuseBoxClient extends ChangeNotifier {
-  String baseUrl = 'http://192.168.31.254:8105';
+  String baseUrl = '';
   String apiToken = '';
-  bool isDark = false;
+  bool isDark = true; // True AMOLED OLED Monochrome default
   bool wsConnected = false;
 
-  String ownerName = 'Adit';
-  String ownerRole = 'Bos';
+  String ownerName = 'Owner';
+  String ownerRole = 'Admin';
 
   List<AccountItem> accounts = [];
   List<RoomItem> rooms = [];
@@ -24,6 +24,8 @@ class MuseBoxClient extends ChangeNotifier {
   final Map<String, Map<String, AgentActivity>> roomActivities = {};
   final Map<String, int> unreadCounts = {};
   final Map<String, DateTime> roomLastActivity = {};
+  final Map<String, String> roomDrafts = {};
+
   final StreamController<Map<String, dynamic>> _eventStream =
       StreamController<Map<String, dynamic>>.broadcast();
 
@@ -35,11 +37,19 @@ class MuseBoxClient extends ChangeNotifier {
 
   bool get isConfigured => baseUrl.isNotEmpty && apiToken.isNotEmpty;
 
+  int get activeAgentCount {
+    int count = 0;
+    for (final m in roomActivities.values) {
+      count += m.length;
+    }
+    return count;
+  }
+
   Future<void> loadSavedConfig() async {
     final prefs = await SharedPreferences.getInstance();
-    baseUrl = prefs.getString('mbx_url') ?? 'http://192.168.31.254:8105';
+    baseUrl = prefs.getString('mbx_url') ?? '';
     apiToken = prefs.getString('mbx_token') ?? '';
-    isDark = prefs.getBool('mbx_dark') ?? false;
+    isDark = prefs.getBool('mbx_dark') ?? true;
     notifyListeners();
   }
 
@@ -48,6 +58,25 @@ class MuseBoxClient extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('mbx_dark', isDark);
     notifyListeners();
+  }
+
+  Future<void> updateServerUrl(String newUrl) async {
+    final clean = _cleanBase(newUrl);
+    if (clean.isEmpty) throw Exception('URL server tidak boleh kosong');
+    final res = await http
+        .get(
+          Uri.parse('$clean/api/v1/auth/profile'),
+          headers: {'Authorization': 'Bearer $apiToken'},
+        )
+        .timeout(const Duration(seconds: 10));
+    if (res.statusCode != 200) {
+      throw Exception('Server tidak merespons atau token ditolak (HTTP ${res.statusCode})');
+    }
+    baseUrl = clean;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('mbx_url', baseUrl);
+    await refreshAll();
+    connectWs();
   }
 
   String _cleanBase(String raw) => raw.trim().replaceAll(RegExp(r'/+$'), '');
@@ -61,6 +90,8 @@ class MuseBoxClient extends ChangeNotifier {
   Future<void> connectWithToken(String url, String token) async {
     final clean = _cleanBase(url);
     final t = token.trim();
+    if (clean.isEmpty) throw Exception('URL server wajib diisi');
+    if (t.isEmpty) throw Exception('API Token wajib diisi');
     final res = await http
         .get(
           Uri.parse('$clean/api/v1/auth/profile'),
@@ -82,6 +113,7 @@ class MuseBoxClient extends ChangeNotifier {
   /// Connects using username & password, then automatically mints a dedicated mobile Bearer token.
   Future<void> connectWithCredentials(String url, String username, String password) async {
     final clean = _cleanBase(url);
+    if (clean.isEmpty) throw Exception('URL server wajib diisi');
     final loginRes = await http
         .post(
           Uri.parse('$clean/api/v1/auth/login'),
@@ -128,6 +160,7 @@ class MuseBoxClient extends ChangeNotifier {
     bookmarks = [];
     roomActivities.clear();
     unreadCounts.clear();
+    roomDrafts.clear();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('mbx_token');
     notifyListeners();
@@ -234,6 +267,7 @@ class MuseBoxClient extends ChangeNotifier {
     });
     final msg = MessageItem.fromJson(data as Map<String, dynamic>);
     roomLastActivity[roomId] = msg.createdAt;
+    roomDrafts.remove(roomId);
     notifyListeners();
     return msg;
   }
@@ -257,6 +291,27 @@ class MuseBoxClient extends ChangeNotifier {
   Future<void> refreshAccountQuota(String accountId) async {
     await request('POST', '/accounts/$accountId/refresh-quota');
     await refreshAll();
+  }
+
+  Future<RoomItem> createRoom({
+    required String title,
+    String folder = '',
+    required List<String> memberIds,
+    String? leadAccountId,
+    int maxHops = 6,
+  }) async {
+    final created = await request('POST', '/rooms', body: {
+      'title': title.trim(),
+      'kind': 'room',
+      'mode': 'summon',
+      'folder': folder.trim(),
+      'max_hops': maxHops,
+      'member_ids': memberIds,
+      if (leadAccountId != null && leadAccountId.isNotEmpty) 'lead_account_id': leadAccountId,
+    });
+    await refreshAll();
+    final id = (created as Map)['id']?.toString();
+    return rooms.firstWhere((r) => r.id == id);
   }
 
   Future<RoomItem> openOrCreateDm(AccountItem acc) async {

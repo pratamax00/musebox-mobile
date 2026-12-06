@@ -10,7 +10,7 @@ Color parseHexColor(String hex) {
     final val = int.tryParse('FF$clean', radix: 16);
     if (val != null) return Color(val);
   }
-  return const Color(0xFF2563EB);
+  return const Color(0xFF22C55E);
 }
 
 class HomeShell extends StatefulWidget {
@@ -24,110 +24,350 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   int _tab = 0;
   String _roomFilter = 'all';
+  String _roomQuery = '';
   String _accTagFilter = 'all';
-  int _vaultSubTab = 0; // 0: Skill/SOP, 1: Media Drive, 2: Bookmarks
+  int _vaultSubTab = 0; // 0: Skill/SOP, 1: Drive, 2: Favorit
+
+  final TextEditingController _searchCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _showCreateRoomSheet() {
+    final titleCtrl = TextEditingController();
+    final folderCtrl = TextEditingController();
+    final selectedIds = <String>{};
+    String? leadId;
+    bool creating = false;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: Theme.of(context).brightness == Brightness.dark
+          ? const Color(0xFF141414)
+          : Colors.white,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final isDark = Theme.of(ctx).brightness == Brightness.dark;
+          final borderCol = isDark ? const Color(0xFF262626) : const Color(0xFFE2E8F0);
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              18,
+              4,
+              18,
+              MediaQuery.of(ctx).viewInsets.bottom + 20,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Buat Ruang Baru',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: titleCtrl,
+                    decoration: InputDecoration(
+                      labelText: 'Nama Ruang',
+                      hintText: 'Misal: Tim Produksi Video',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: folderCtrl,
+                    decoration: InputDecoration(
+                      labelText: 'Folder (opsional)',
+                      hintText: 'Misal: Produksi',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'Pilih Anggota Agen',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: widget.client.accounts.map((a) {
+                      final picked = selectedIds.contains(a.id);
+                      return FilterChip(
+                        label: Text(a.displayName, style: const TextStyle(fontSize: 12)),
+                        selected: picked,
+                        onSelected: (v) {
+                          setModalState(() {
+                            if (v) {
+                              selectedIds.add(a.id);
+                              leadId ??= a.id;
+                            } else {
+                              selectedIds.remove(a.id);
+                              if (leadId == a.id) {
+                                leadId = selectedIds.isNotEmpty ? selectedIds.first : null;
+                              }
+                            }
+                          });
+                        },
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    onPressed: creating
+                        ? null
+                        : () async {
+                            if (titleCtrl.text.trim().isEmpty || selectedIds.isEmpty) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('Isi nama ruang & pilih minimal 1 agen')),
+                              );
+                              return;
+                            }
+                            setModalState(() => creating = true);
+                            try {
+                              final room = await widget.client.createRoom(
+                                title: titleCtrl.text,
+                                folder: folderCtrl.text,
+                                memberIds: selectedIds.toList(),
+                                leadAccountId: leadId,
+                              );
+                              if (ctx.mounted) Navigator.pop(ctx);
+                              if (mounted) {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => ChatRoomScreen(client: widget.client, room: room),
+                                  ),
+                                );
+                              }
+                            } catch (e) {
+                              setModalState(() => creating = false);
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('Gagal membuat ruang: $e')),
+                                );
+                              }
+                            }
+                          },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: isDark ? Colors.white : const Color(0xFF0F172A),
+                      foregroundColor: isDark ? Colors.black : Colors.white,
+                      minimumSize: const Size.fromHeight(46),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        side: BorderSide(color: borderCol),
+                      ),
+                    ),
+                    child: Text(
+                      creating ? 'Membuat...' : 'Buat & Buka Ruang',
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  void _showSwitchServerDialog() {
+    final urlCtrl = TextEditingController(text: widget.client.baseUrl);
+    bool saving = false;
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          backgroundColor: Theme.of(ctx).brightness == Brightness.dark
+              ? const Color(0xFF141414)
+              : Colors.white,
+          title: const Text('Ganti URL Server', style: TextStyle(fontWeight: FontWeight.w800)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Pindah jaringan (LAN / Tailscale / HTTPS) tanpa perlu logout.',
+                style: TextStyle(fontSize: 12.5),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: urlCtrl,
+                keyboardType: TextInputType.url,
+                decoration: InputDecoration(
+                  hintText: 'http://100.x.x.x:8105',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                  isDense: true,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(ctx),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      setDlgState(() => saving = true);
+                      try {
+                        await widget.client.updateServerUrl(urlCtrl.text);
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Server berhasil diganti & tersambung')),
+                          );
+                        }
+                      } catch (e) {
+                        setDlgState(() => saving = false);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('$e')),
+                          );
+                        }
+                      }
+                    },
+              child: Text(saving ? 'Menyambungkan...' : 'Simpan'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: widget.client,
       builder: (context, _) {
-        final totalUnread = widget.client.unreadCounts.values.fold<int>(0, (a, b) => a + b);
+        final c = widget.client;
+        final isDark = Theme.of(context).brightness == Brightness.dark;
+        final totalUnread = c.unreadCounts.values.fold<int>(0, (a, b) => a + b);
+
         return Scaffold(
-          appBar: AppBar(
-            title: Row(
+          body: SafeArea(
+            bottom: false,
+            child: IndexedStack(
+              index: _tab,
               children: [
-                Text(
-                  _tab == 0
-                      ? 'Ruang Chat'
-                      : (_tab == 1
-                          ? 'Akun & Kuota'
-                          : (_tab == 2 ? 'Shared Vault' : 'Setelan')),
-                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
-                ),
-                const SizedBox(width: 8),
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: widget.client.wsConnected
-                        ? const Color(0xFF10B981)
-                        : const Color(0xFFF59E0B),
-                  ),
-                ),
+                _buildRoomsTab(context, isDark),
+                _buildAccountsTab(context, isDark),
+                _buildVaultTab(context, isDark),
+                _buildSettingsTab(context, isDark),
               ],
             ),
-            actions: [
-              IconButton(
-                icon: Icon(widget.client.isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
-                tooltip: 'Ganti Tema',
-                onPressed: widget.client.toggleTheme,
-              ),
-              IconButton(
-                icon: const Icon(Icons.refresh_rounded),
-                tooltip: 'Refresh Data',
-                onPressed: () async {
-                  await widget.client.refreshAll();
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Data diperbarui'), duration: Duration(seconds: 1)),
-                    );
-                  }
-                },
-              ),
-            ],
           ),
-          body: IndexedStack(
-            index: _tab,
-            children: [
-              _buildRoomsTab(context),
-              _buildAccountsTab(context),
-              _buildVaultTab(context),
-              _buildSettingsTab(context),
-            ],
-          ),
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: _tab,
-            onDestinationSelected: (i) => setState(() => _tab = i),
-            destinations: [
-              NavigationDestination(
-                icon: Badge(
-                  isLabelVisible: totalUnread > 0,
-                  label: Text('$totalUnread'),
-                  child: const Icon(Icons.chat_bubble_outline_rounded),
-                ),
-                selectedIcon: Badge(
-                  isLabelVisible: totalUnread > 0,
-                  label: Text('$totalUnread'),
-                  child: const Icon(Icons.chat_bubble_rounded),
-                ),
-                label: 'Chat',
-              ),
-              const NavigationDestination(
-                icon: Icon(Icons.people_outline_rounded),
-                selectedIcon: Icon(Icons.people_rounded),
-                label: 'Akun',
-              ),
-              const NavigationDestination(
-                icon: Icon(Icons.shield_outlined),
-                selectedIcon: Icon(Icons.shield_rounded),
-                label: 'Vault',
-              ),
-              const NavigationDestination(
-                icon: Icon(Icons.tune_rounded),
-                selectedIcon: Icon(Icons.tune_rounded),
-                label: 'Setelan',
-              ),
-            ],
-          ),
+          bottomNavigationBar: _buildBottomNav(isDark, totalUnread),
         );
       },
     );
   }
 
-  Widget _buildRoomsTab(BuildContext context) {
+  Widget _buildBottomNav(bool isDark, int totalUnread) {
+    final bg = isDark ? const Color(0xFF0A0A0A) : Colors.white;
+    final topBorder = isDark ? const Color(0xFF1F1F1F) : const Color(0xFFE2E8F0);
+    final items = [
+      (icon: Icons.chat_bubble_outline_rounded, activeIcon: Icons.chat_bubble_rounded, label: 'Chat', badge: totalUnread),
+      (icon: Icons.people_outline_rounded, activeIcon: Icons.people_rounded, label: 'Akun', badge: 0),
+      (icon: Icons.shield_outlined, activeIcon: Icons.shield_rounded, label: 'Vault', badge: 0),
+      (icon: Icons.tune_rounded, activeIcon: Icons.tune_rounded, label: 'Setelan', badge: 0),
+    ];
+
+    return Container(
+      decoration: BoxDecoration(
+        color: bg,
+        border: Border(top: BorderSide(color: topBorder, width: 1)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 64,
+          child: Row(
+            children: List.generate(items.length, (i) {
+              final item = items[i];
+              final selected = _tab == i;
+              final activeCol = isDark ? Colors.white : const Color(0xFF0F172A);
+              final idleCol = isDark ? const Color(0xFF737373) : const Color(0xFF64748B);
+              final pillBg = isDark ? const Color(0xFF1F1F1F) : const Color(0xFFF1F5F9);
+
+              return Expanded(
+                child: InkWell(
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setState(() => _tab = i);
+                  },
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 160),
+                        width: 54,
+                        height: 30,
+                        decoration: BoxDecoration(
+                          color: selected ? pillBg : Colors.transparent,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            Icon(
+                              selected ? item.activeIcon : item.icon,
+                              size: 20,
+                              color: selected ? activeCol : idleCol,
+                            ),
+                            if (item.badge > 0)
+                              Positioned(
+                                right: 11,
+                                top: 5,
+                                child: Container(
+                                  width: 8,
+                                  height: 8,
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF22C55E),
+                                    shape: BoxShape.circle,
+                                    border: Border.all(color: selected ? pillBg : bg, width: 1.5),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        item.label,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                          color: selected ? activeCol : idleCol,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRoomsTab(BuildContext context, bool isDark) {
     final c = widget.client;
+    final cardBg = isDark ? const Color(0xFF141414) : Colors.white;
+    final borderCol = isDark ? const Color(0xFF222222) : const Color(0xFFE2E8F0);
+    final muted = isDark ? const Color(0xFF8E8E93) : const Color(0xFF64748B);
+
     final folders = c.rooms
         .map((r) => r.folder.trim())
         .where((f) => f.isNotEmpty)
@@ -143,7 +383,11 @@ class _HomeShellState extends State<HomeShell> {
       ...folders.map((f) => ('folder:$f', f)),
     ];
 
+    final q = _roomQuery.trim().toLowerCase();
     final filtered = c.rooms.where((r) {
+      if (q.isNotEmpty && !r.title.toLowerCase().contains(q) && !r.folder.toLowerCase().contains(q)) {
+        return false;
+      }
       if (_roomFilter == 'pinned') return r.isPinned;
       if (_roomFilter == 'room') return r.kind == 'room';
       if (_roomFilter == 'dm') return r.kind == 'dm';
@@ -161,19 +405,125 @@ class _HomeShellState extends State<HomeShell> {
 
     return Column(
       children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 10),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'MUSEBOX',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.4,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Row(
+                      children: [
+                        Container(
+                          width: 7,
+                          height: 7,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: c.wsConnected
+                                ? const Color(0xFF22C55E)
+                                : const Color(0xFFF59E0B),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          '${c.accounts.length} agen  •  ${c.activeAgentCount} berjalan',
+                          style: TextStyle(fontSize: 12, color: muted),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              FilledButton(
+                onPressed: _showCreateRoomSheet,
+                style: FilledButton.styleFrom(
+                  backgroundColor: isDark ? Colors.white : const Color(0xFF0F172A),
+                  foregroundColor: isDark ? Colors.black : Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 0),
+                  minimumSize: const Size(0, 34),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(99)),
+                ),
+                child: const Text('+ Ruang', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18),
+          child: TextField(
+            controller: _searchCtrl,
+            onChanged: (v) => setState(() => _roomQuery = v),
+            decoration: InputDecoration(
+              hintText: 'Cari ruang, agen, atau folder...',
+              hintStyle: TextStyle(color: muted, fontSize: 13),
+              isDense: true,
+              filled: true,
+              fillColor: cardBg,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide(color: borderCol),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide(color: borderCol),
+              ),
+              suffixIcon: _roomQuery.isNotEmpty
+                  ? IconButton(
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                      onPressed: () {
+                        _searchCtrl.clear();
+                        setState(() => _roomQuery = '');
+                      },
+                    )
+                  : null,
+            ),
+          ),
+        ),
         SizedBox(
-          height: 48,
+          height: 46,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            padding: const EdgeInsets.fromLTRB(18, 10, 18, 6),
             itemCount: chips.length,
             separatorBuilder: (_, __) => const SizedBox(width: 6),
             itemBuilder: (_, idx) {
               final (key, label) = chips[idx];
-              return ChoiceChip(
-                label: Text(label, style: const TextStyle(fontSize: 12.5)),
-                selected: _roomFilter == key,
-                onSelected: (_) => setState(() => _roomFilter = key),
+              final sel = _roomFilter == key;
+              return GestureDetector(
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => _roomFilter = key);
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: sel
+                        ? (isDark ? Colors.white : const Color(0xFF0F172A))
+                        : cardBg,
+                    borderRadius: BorderRadius.circular(8),
+                    border: sel ? null : Border.all(color: borderCol),
+                  ),
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: sel ? FontWeight.w800 : FontWeight.w600,
+                      color: sel ? (isDark ? Colors.black : Colors.white) : muted,
+                    ),
+                  ),
+                ),
               );
             },
           ),
@@ -182,11 +532,17 @@ class _HomeShellState extends State<HomeShell> {
           child: RefreshIndicator(
             onRefresh: c.refreshAll,
             child: filtered.isEmpty
-                ? const Center(child: Text('Belum ada percakapan di kategori ini.'))
+                ? Center(
+                    child: Text(
+                      'Belum ada ruang di kategori ini.',
+                      style: TextStyle(color: muted, fontSize: 13),
+                    ),
+                  )
                 : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
+                    physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+                    padding: const EdgeInsets.fromLTRB(18, 6, 18, 24),
                     itemCount: filtered.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 6),
+                    separatorBuilder: (_, __) => const SizedBox(height: 8),
                     itemBuilder: (_, i) {
                       final r = filtered[i];
                       final dmAcc = r.kind == 'dm'
@@ -194,94 +550,169 @@ class _HomeShellState extends State<HomeShell> {
                               .cast<AccountItem?>()
                               .firstWhere((a) => r.memberIds.contains(a!.id), orElse: () => null)
                           : null;
-                      final acts = c.roomActivities[r.id]?.values.toList() ?? [];
+                      final acts = c.roomActivities[r.id]?.values.toList() ?? <AgentActivity>[];
                       final unread = c.unreadCounts[r.id] ?? 0;
-                      final avColor = dmAcc != null
-                          ? parseHexColor(dmAcc.color)
-                          : const Color(0xFF2563EB);
-                      final subText = acts.isNotEmpty
-                          ? '@${acts.first.slug} · ${acts.first.detail.isNotEmpty ? acts.first.detail : "sedang mengetik..."}'
+                      final active = acts.isNotEmpty;
+                      final subText = active
+                          ? '@${acts.first.slug} • ${acts.first.detail.isNotEmpty ? acts.first.detail : "sedang memproses..."}'
                           : (r.kind == 'dm'
-                              ? 'DM Pribadi · Main DM'
-                              : '${r.memberIds.length} anggota · maks ${r.maxHops} hop');
+                              ? 'DM Pribadi'
+                              : '${r.memberIds.length} anggota • maks ${r.maxHops} hop');
 
-                      return Card(
-                        elevation: 0,
-                        margin: EdgeInsets.zero,
-                        shape: RoundedRectangleBorder(
+                      return RepaintBoundary(
+                        child: InkWell(
                           borderRadius: BorderRadius.circular(14),
-                          side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
-                        ),
-                        child: ListTile(
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                          leading: CircleAvatar(
-                            backgroundColor: avColor,
-                            foregroundColor: Colors.white,
-                            child: Text(
-                              dmAcc != null
-                                  ? dmAcc.displayName.substring(0, dmAcc.displayName.length >= 2 ? 2 : 1).toUpperCase()
-                                  : '#',
-                              style: const TextStyle(fontWeight: FontWeight.w800),
-                            ),
-                          ),
-                          title: Row(
-                            children: [
-                              if (r.isPinned)
-                                const Padding(
-                                  padding: EdgeInsets.only(right: 4),
-                                  child: Icon(Icons.push_pin_rounded, size: 14, color: Color(0xFFD97706)),
-                                ),
-                              Expanded(
-                                child: Text(
-                                  r.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontWeight: unread > 0 ? FontWeight.w800 : FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                              if (r.folder.trim().isNotEmpty)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                                    borderRadius: BorderRadius.circular(99),
-                                  ),
-                                  child: Text(r.folder.trim(), style: const TextStyle(fontSize: 10.5)),
-                                ),
-                            ],
-                          ),
-                          subtitle: Text(
-                            subText,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12.2,
-                              color: acts.isNotEmpty ? const Color(0xFF2563EB) : null,
-                              fontWeight: acts.isNotEmpty ? FontWeight.w600 : FontWeight.normal,
-                            ),
-                          ),
-                          trailing: unread > 0
-                              ? Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF2563EB),
-                                    borderRadius: BorderRadius.circular(99),
-                                  ),
-                                  child: Text(
-                                    '$unread',
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                )
-                              : const Icon(Icons.chevron_right_rounded, size: 20),
                           onTap: () => Navigator.of(context).push(
                             MaterialPageRoute(
                               builder: (_) => ChatRoomScreen(client: c, room: r),
+                            ),
+                          ),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                            decoration: BoxDecoration(
+                              color: cardBg,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: active
+                                    ? (isDark ? const Color(0xFF1F3D2B) : const Color(0xFF86EFAC))
+                                    : borderCol,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    Container(
+                                      width: 42,
+                                      height: 42,
+                                      decoration: BoxDecoration(
+                                        color: active
+                                            ? (isDark ? Colors.white : const Color(0xFF0F172A))
+                                            : (dmAcc != null
+                                                ? parseHexColor(dmAcc.color)
+                                                : (isDark
+                                                    ? const Color(0xFF1E1E1E)
+                                                    : const Color(0xFFF1F5F9))),
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: Text(
+                                        dmAcc != null
+                                            ? dmAcc.displayName
+                                                .substring(0, dmAcc.displayName.length >= 2 ? 2 : 1)
+                                                .toUpperCase()
+                                            : '#',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 14,
+                                          color: active
+                                              ? (isDark ? Colors.black : Colors.white)
+                                              : (dmAcc != null
+                                                  ? Colors.white
+                                                  : (isDark
+                                                      ? const Color(0xFFE5E5E5)
+                                                      : const Color(0xFF334155))),
+                                        ),
+                                      ),
+                                    ),
+                                    if (active)
+                                      Positioned(
+                                        right: -2,
+                                        top: -2,
+                                        child: Container(
+                                          width: 10,
+                                          height: 10,
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFF22C55E),
+                                            shape: BoxShape.circle,
+                                            border: Border.all(color: cardBg, width: 2),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          if (r.isPinned)
+                                            const Padding(
+                                              padding: EdgeInsets.only(right: 4),
+                                              child: Icon(
+                                                Icons.push_pin_rounded,
+                                                size: 13,
+                                                color: Color(0xFFF59E0B),
+                                              ),
+                                            ),
+                                          Flexible(
+                                            child: Text(
+                                              r.title,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontSize: 14.5,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ),
+                                          if (r.folder.trim().isNotEmpty) ...[
+                                            const SizedBox(width: 6),
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(
+                                                horizontal: 7,
+                                                vertical: 2,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: isDark
+                                                    ? const Color(0xFF1E1E1E)
+                                                    : const Color(0xFFF1F5F9),
+                                                borderRadius: BorderRadius.circular(6),
+                                              ),
+                                              child: Text(
+                                                r.folder.trim(),
+                                                style: TextStyle(fontSize: 10, color: muted),
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        subText,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: active ? const Color(0xFF22C55E) : muted,
+                                          fontWeight: active ? FontWeight.w600 : FontWeight.normal,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (unread > 0) ...[
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                      borderRadius: BorderRadius.circular(99),
+                                    ),
+                                    child: Text(
+                                      '$unread',
+                                      style: TextStyle(
+                                        color: isDark ? Colors.black : Colors.white,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
                             ),
                           ),
                         ),
@@ -294,35 +725,116 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
-  Widget _buildAccountsTab(BuildContext context) {
+  Widget _buildAccountsTab(BuildContext context, bool isDark) {
     final c = widget.client;
+    final cardBg = isDark ? const Color(0xFF141414) : Colors.white;
+    final borderCol = isDark ? const Color(0xFF242424) : const Color(0xFFE2E8F0);
+    final muted = isDark ? const Color(0xFF8E8E93) : const Color(0xFF64748B);
+
     final allTags = c.accounts.expand((a) => a.tags).toSet().toList()..sort();
     final filtered = c.accounts.where((a) {
       if (_accTagFilter == 'all') return true;
       return a.tags.contains(_accTagFilter);
     }).toList();
 
+    final quotas = c.accounts.map((a) => a.quotaPct).whereType<int>().toList();
+    final avgQuota = quotas.isEmpty
+        ? null
+        : (quotas.reduce((a, b) => a + b) / quotas.length).round();
+
     return Column(
       children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 10),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'AKUN & KUOTA',
+                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${c.accounts.length} agen terdaftar • ${c.wsConnected ? "Live Sync" : "Offline"}',
+                      style: TextStyle(fontSize: 12, color: muted),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                onPressed: c.refreshAll,
+                icon: const Icon(Icons.refresh_rounded),
+                tooltip: 'Refresh',
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18),
+          child: Row(
+            children: [
+              Expanded(
+                child: _KpiTile(
+                  label: 'TOTAL AGEN',
+                  value: '${c.accounts.length}',
+                  bg: cardBg,
+                  border: borderCol,
+                  muted: muted,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _KpiTile(
+                  label: 'RATA KUOTA',
+                  value: avgQuota != null ? '$avgQuota%' : '-',
+                  bg: cardBg,
+                  border: borderCol,
+                  muted: muted,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _KpiTile(
+                  label: 'KONEKSI',
+                  value: c.wsConnected ? 'Live' : 'Putus',
+                  valueColor: c.wsConnected ? const Color(0xFF22C55E) : const Color(0xFFF59E0B),
+                  bg: isDark ? const Color(0xFF0C1610) : const Color(0xFFF0FDF4),
+                  border: isDark ? const Color(0xFF1F3D2B) : const Color(0xFFBBF7D0),
+                  muted: isDark ? const Color(0xFF86EFAC) : const Color(0xFF15803D),
+                ),
+              ),
+            ],
+          ),
+        ),
         if (allTags.isNotEmpty)
           SizedBox(
-            height: 48,
+            height: 46,
             child: ListView(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              padding: const EdgeInsets.fromLTRB(18, 10, 18, 6),
               children: [
-                ChoiceChip(
-                  label: Text('Semua (${c.accounts.length})'),
-                  selected: _accTagFilter == 'all',
-                  onSelected: (_) => setState(() => _accTagFilter = 'all'),
+                _TagFilterPill(
+                  label: 'Semua (${c.accounts.length})',
+                  active: _accTagFilter == 'all',
+                  isDark: isDark,
+                  bg: cardBg,
+                  border: borderCol,
+                  muted: muted,
+                  onTap: () => setState(() => _accTagFilter = 'all'),
                 ),
-                const SizedBox(width: 6),
                 ...allTags.map((t) => Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: ChoiceChip(
-                        label: Text(t),
-                        selected: _accTagFilter == t,
-                        onSelected: (_) => setState(() => _accTagFilter = t),
+                      padding: const EdgeInsets.only(left: 6),
+                      child: _TagFilterPill(
+                        label: '#$t',
+                        active: _accTagFilter == t,
+                        isDark: isDark,
+                        bg: cardBg,
+                        border: borderCol,
+                        muted: muted,
+                        onTap: () => setState(() => _accTagFilter = t),
                       ),
                     )),
               ],
@@ -332,38 +844,54 @@ class _HomeShellState extends State<HomeShell> {
           child: RefreshIndicator(
             onRefresh: c.refreshAll,
             child: ListView.separated(
-              padding: const EdgeInsets.fromLTRB(12, 6, 12, 24),
+              physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+              padding: const EdgeInsets.fromLTRB(18, 6, 18, 24),
               itemCount: filtered.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 8),
+              separatorBuilder: (_, __) => const SizedBox(height: 10),
               itemBuilder: (_, i) {
                 final a = filtered[i];
                 final pct = a.quotaPct;
+                final low = pct != null && pct < 30;
                 final barColor = pct == null
-                    ? Colors.grey
+                    ? const Color(0xFF525252)
                     : (pct < 15
-                        ? const Color(0xFFDC2626)
-                        : (pct < 35 ? const Color(0xFFD97706) : const Color(0xFF2563EB)));
-                return Card(
-                  elevation: 0,
-                  margin: EdgeInsets.zero,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(13),
+                        ? const Color(0xFFEF4444)
+                        : (low
+                            ? const Color(0xFFF59E0B)
+                            : (isDark ? Colors.white : const Color(0xFF0F172A))));
+
+                return RepaintBoundary(
+                  child: Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: cardBg,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: low ? const Color(0xFF523E14) : borderCol,
+                      ),
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
                           children: [
-                            CircleAvatar(
-                              radius: 18,
-                              backgroundColor: parseHexColor(a.color),
-                              foregroundColor: Colors.white,
+                            Container(
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                color: parseHexColor(a.color),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              alignment: Alignment.center,
                               child: Text(
-                                a.displayName.substring(0, a.displayName.length >= 2 ? 2 : 1).toUpperCase(),
-                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                                a.displayName
+                                    .substring(0, a.displayName.length >= 2 ? 2 : 1)
+                                    .toUpperCase(),
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13,
+                                ),
                               ),
                             ),
                             const SizedBox(width: 10),
@@ -371,12 +899,18 @@ class _HomeShellState extends State<HomeShell> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(a.displayName, style: const TextStyle(fontWeight: FontWeight.w700)),
-                                  Text('@${a.slug} · ${a.status}', style: Theme.of(context).textTheme.bodySmall),
+                                  Text(
+                                    a.displayName,
+                                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                                  ),
+                                  Text(
+                                    '@${a.slug} • ${a.status}',
+                                    style: TextStyle(fontSize: 11.5, color: low ? const Color(0xFFF59E0B) : muted),
+                                  ),
                                 ],
                               ),
                             ),
-                            FilledButton.tonal(
+                            FilledButton(
                               onPressed: () async {
                                 final dm = await c.openOrCreateDm(a);
                                 if (context.mounted) {
@@ -388,31 +922,41 @@ class _HomeShellState extends State<HomeShell> {
                                 }
                               },
                               style: FilledButton.styleFrom(
+                                backgroundColor: isDark ? Colors.white : const Color(0xFF0F172A),
+                                foregroundColor: isDark ? Colors.black : Colors.white,
                                 padding: const EdgeInsets.symmetric(horizontal: 12),
-                                minimumSize: const Size(0, 34),
+                                minimumSize: const Size(0, 30),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                               ),
-                              child: const Text('Chat DM', style: TextStyle(fontSize: 12)),
+                              child: const Text(
+                                'Chat DM',
+                                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                              ),
                             ),
                           ],
                         ),
                         if (a.tags.isNotEmpty) ...[
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 10),
                           Wrap(
                             spacing: 5,
-                            runSpacing: 4,
+                            runSpacing: 5,
                             children: a.tags
                                 .map((t) => Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                                       decoration: BoxDecoration(
-                                        color: const Color(0xFF7C3AED).withValues(alpha: 0.14),
-                                        borderRadius: BorderRadius.circular(99),
+                                        color: isDark
+                                            ? const Color(0xFF1E1E1E)
+                                            : const Color(0xFFF1F5F9),
+                                        borderRadius: BorderRadius.circular(6),
                                       ),
                                       child: Text(
-                                        t,
-                                        style: const TextStyle(
-                                          fontSize: 10.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: Color(0xFF7C3AED),
+                                        '#$t',
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w600,
+                                          color: isDark
+                                              ? const Color(0xFFD4D4D4)
+                                              : const Color(0xFF334155),
                                         ),
                                       ),
                                     ))
@@ -425,6 +969,7 @@ class _HomeShellState extends State<HomeShell> {
                           child: LinearProgressIndicator(
                             value: (pct ?? 0) / 100.0,
                             minHeight: 6,
+                            backgroundColor: isDark ? const Color(0xFF262626) : const Color(0xFFE2E8F0),
                             color: barColor,
                           ),
                         ),
@@ -432,35 +977,40 @@ class _HomeShellState extends State<HomeShell> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Expanded(
-                              child: Text(
-                                pct != null ? 'Kuota mingguan: $pct%' : 'Belum dicek',
-                                style: Theme.of(context).textTheme.bodySmall,
+                            Text(
+                              pct != null ? 'Kuota mingguan: $pct%' : 'Belum dicek',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: low ? const Color(0xFFF59E0B) : muted,
+                                fontWeight: low ? FontWeight.w600 : FontWeight.normal,
                               ),
                             ),
-                            TextButton(
-                              onPressed: () async {
+                            GestureDetector(
+                              onTap: () async {
+                                HapticFeedback.lightImpact();
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(content: Text('Mengecek kuota @${a.slug}...')),
                                 );
                                 await c.refreshAccountQuota(a.id);
                               },
-                              style: TextButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
+                              child: const Text(
+                                'Cek Kuota',
+                                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
                               ),
-                              child: const Text('Cek Kuota'),
                             ),
                           ],
                         ),
-                        if (a.extraQuotaText.isNotEmpty)
+                        if (a.extraQuotaText.isNotEmpty) ...[
+                          const SizedBox(height: 4),
                           Text(
                             'Token Tambahan: ${a.extraQuotaText}',
                             style: const TextStyle(
-                              fontSize: 11.5,
+                              fontSize: 11,
                               fontWeight: FontWeight.w600,
-                              color: Color(0xFF059669),
+                              color: Color(0xFF22C55E),
                             ),
                           ),
+                        ],
                       ],
                     ),
                   ),
@@ -473,20 +1023,57 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
-  Widget _buildVaultTab(BuildContext context) {
+  Widget _buildVaultTab(BuildContext context, bool isDark) {
     final c = widget.client;
+    final cardBg = isDark ? const Color(0xFF141414) : Colors.white;
+    final borderCol = isDark ? const Color(0xFF242424) : const Color(0xFFE2E8F0);
+    final muted = isDark ? const Color(0xFF8E8E93) : const Color(0xFF64748B);
+
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-          child: SegmentedButton<int>(
-            segments: [
-              ButtonSegment(value: 0, label: Text('Skill/SOP (${c.vaultItems.length})')),
-              ButtonSegment(value: 1, label: Text('Drive (${c.mediaAssets.length})')),
-              ButtonSegment(value: 2, label: Text('Favorit (${c.bookmarks.length})')),
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 10),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'SHARED VAULT',
+                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Shared Brain • Media Google Drive & Favorit',
+                      style: TextStyle(fontSize: 12, color: muted),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                onPressed: c.refreshAll,
+                icon: const Icon(Icons.refresh_rounded),
+              ),
             ],
-            selected: {_vaultSubTab},
-            onSelectionChanged: (s) => setState(() => _vaultSubTab = s.first),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+          child: Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: cardBg,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: borderCol),
+            ),
+            child: Row(
+              children: [
+                _VaultSeg('Skill/SOP (${c.vaultItems.length})', _vaultSubTab == 0, isDark, () => setState(() => _vaultSubTab = 0)),
+                _VaultSeg('Drive (${c.mediaAssets.length})', _vaultSubTab == 1, isDark, () => setState(() => _vaultSubTab = 1)),
+                _VaultSeg('Favorit (${c.bookmarks.length})', _vaultSubTab == 2, isDark, () => setState(() => _vaultSubTab = 2)),
+              ],
+            ),
           ),
         ),
         Expanded(
@@ -494,115 +1081,187 @@ class _HomeShellState extends State<HomeShell> {
             onRefresh: c.refreshAll,
             child: _vaultSubTab == 0
                 ? ListView.separated(
-                    padding: const EdgeInsets.all(12),
+                    physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+                    padding: const EdgeInsets.fromLTRB(18, 6, 18, 24),
                     itemCount: c.vaultItems.length,
                     separatorBuilder: (_, __) => const SizedBox(height: 8),
                     itemBuilder: (_, i) {
                       final v = c.vaultItems[i];
-                      return Card(
-                        elevation: 0,
-                        margin: EdgeInsets.zero,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(13),
-                          side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+                      final isSecret = v.category == 'secret';
+                      return Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: cardBg,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: isSecret
+                                ? (isDark ? const Color(0xFF1F3D2B) : const Color(0xFF86EFAC))
+                                : borderCol,
+                          ),
                         ),
-                        child: ListTile(
-                          title: Text(v.title, style: const TextStyle(fontWeight: FontWeight.w700)),
-                          subtitle: Text(
-                            v.category == 'secret' ? 'Terenkripsi AES-256-GCM' : v.content,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          trailing: Chip(
-                            label: Text(v.category.toUpperCase(), style: const TextStyle(fontSize: 10)),
-                            visualDensity: VisualDensity.compact,
-                          ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    v.title,
+                                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: isSecret
+                                        ? const Color(0xFF0C1610)
+                                        : (isDark ? const Color(0xFF1F1F1F) : const Color(0xFFF1F5F9)),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    v.category.toUpperCase(),
+                                    style: TextStyle(
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: isSecret ? const Color(0xFF22C55E) : muted,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              isSecret
+                                  ? 'Terenkripsi AES-256-GCM • Metadata aman'
+                                  : v.content,
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12, color: muted, height: 1.38),
+                            ),
+                          ],
                         ),
                       );
                     },
                   )
                 : (_vaultSubTab == 1
                     ? (c.mediaAssets.isEmpty
-                        ? const Center(child: Text('Belum ada media di Galeri Drive.'))
+                        ? Center(child: Text('Belum ada media di Drive.', style: TextStyle(color: muted)))
                         : ListView.separated(
-                            padding: const EdgeInsets.all(12),
+                            physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+                            padding: const EdgeInsets.fromLTRB(18, 6, 18, 24),
                             itemCount: c.mediaAssets.length,
                             separatorBuilder: (_, __) => const SizedBox(height: 8),
                             itemBuilder: (_, i) {
                               final m = c.mediaAssets[i];
-                              return Card(
-                                elevation: 0,
-                                margin: EdgeInsets.zero,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(13),
-                                  side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+                              return Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: cardBg,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(color: borderCol),
                                 ),
-                                child: ListTile(
-                                  leading: Icon(
-                                    m.mediaType == 'image'
-                                        ? Icons.image_outlined
-                                        : Icons.videocam_outlined,
-                                  ),
-                                  title: Text(m.title, style: const TextStyle(fontWeight: FontWeight.w700)),
-                                  subtitle: Text('${m.status}${m.driveWebUrl != null ? " · Tersinkron Drive" : ""}'),
-                                  trailing: m.driveWebUrl != null
-                                      ? IconButton(
-                                          icon: const Icon(Icons.copy_rounded, size: 18),
-                                          tooltip: 'Salin Link Drive',
-                                          onPressed: () {
-                                            Clipboard.setData(ClipboardData(text: m.driveWebUrl!));
-                                            ScaffoldMessenger.of(context).showSnackBar(
-                                              const SnackBar(content: Text('Link Google Drive disalin')),
-                                            );
-                                          },
-                                        )
-                                      : null,
+                                child: Row(
+                                  children: [
+                                    Container(
+                                      width: 40,
+                                      height: 40,
+                                      decoration: BoxDecoration(
+                                        color: isDark ? const Color(0xFF1F1F1F) : const Color(0xFFF1F5F9),
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Icon(
+                                        m.mediaType == 'image'
+                                            ? Icons.image_outlined
+                                            : Icons.play_arrow_rounded,
+                                        size: 20,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            m.title,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                                          ),
+                                          Text(
+                                            '${m.status}${m.driveWebUrl != null ? " • Tersinkron Drive" : ""}',
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              color: m.driveWebUrl != null ? const Color(0xFF22C55E) : muted,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    if (m.driveWebUrl != null)
+                                      FilledButton(
+                                        onPressed: () {
+                                          HapticFeedback.lightImpact();
+                                          Clipboard.setData(ClipboardData(text: m.driveWebUrl!));
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            const SnackBar(content: Text('Link Google Drive disalin')),
+                                          );
+                                        },
+                                        style: FilledButton.styleFrom(
+                                          backgroundColor: isDark ? Colors.white : const Color(0xFF0F172A),
+                                          foregroundColor: isDark ? Colors.black : Colors.white,
+                                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                                          minimumSize: const Size(0, 28),
+                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                        ),
+                                        child: const Text('Salin', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+                                      ),
+                                  ],
                                 ),
                               );
                             },
                           ))
                     : (c.bookmarks.isEmpty
-                        ? const Center(child: Text('Belum ada pesan favorit.'))
+                        ? Center(child: Text('Belum ada pesan favorit.', style: TextStyle(color: muted)))
                         : ListView.separated(
-                            padding: const EdgeInsets.all(12),
+                            physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+                            padding: const EdgeInsets.fromLTRB(18, 6, 18, 24),
                             itemCount: c.bookmarks.length,
                             separatorBuilder: (_, __) => const SizedBox(height: 8),
                             itemBuilder: (_, i) {
                               final b = c.bookmarks[i];
-                              return Card(
-                                elevation: 0,
-                                margin: EdgeInsets.zero,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(13),
-                                  side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+                              return Container(
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: cardBg,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(color: borderCol),
                                 ),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(12),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                        children: [
-                                          Text(
-                                            '${b.senderName} · ${b.roomTitle}',
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            '${b.senderName} • ${b.roomTitle}',
                                             style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
                                           ),
-                                          IconButton(
-                                            icon: const Icon(Icons.copy_rounded, size: 17),
-                                            visualDensity: VisualDensity.compact,
-                                            onPressed: () {
-                                              Clipboard.setData(ClipboardData(text: b.content));
-                                              ScaffoldMessenger.of(context).showSnackBar(
-                                                const SnackBar(content: Text('Pesan favorit disalin')),
-                                              );
-                                            },
-                                          ),
-                                        ],
-                                      ),
-                                      Text(b.content, maxLines: 4, overflow: TextOverflow.ellipsis),
-                                    ],
-                                  ),
+                                        ),
+                                        IconButton(
+                                          icon: const Icon(Icons.copy_rounded, size: 17),
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: () {
+                                            Clipboard.setData(ClipboardData(text: b.content));
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                              const SnackBar(content: Text('Pesan favorit disalin')),
+                                            );
+                                          },
+                                        ),
+                                      ],
+                                    ),
+                                    Text(b.content, maxLines: 4, overflow: TextOverflow.ellipsis),
+                                  ],
                                 ),
                               );
                             },
@@ -613,64 +1272,283 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
-  Widget _buildSettingsTab(BuildContext context) {
+  Widget _buildSettingsTab(BuildContext context, bool isDark) {
     final c = widget.client;
+    final cardBg = isDark ? const Color(0xFF141414) : Colors.white;
+    final borderCol = isDark ? const Color(0xFF222222) : const Color(0xFFE2E8F0);
+    final muted = isDark ? const Color(0xFF8E8E93) : const Color(0xFF64748B);
+
     return ListView(
-      padding: const EdgeInsets.all(16),
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 32),
       children: [
-        Card(
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-            side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+        const Text(
+          'Pengaturan Sistem',
+          style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          'Koneksi Server, Tampilan AMOLED & Sesi Perangkat',
+          style: TextStyle(fontSize: 12, color: muted),
+        ),
+        const SizedBox(height: 18),
+        _SectionCap('KONEKSI SERVER', muted),
+        const SizedBox(height: 8),
+        Container(
+          decoration: BoxDecoration(
+            color: cardBg,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: borderCol),
           ),
           child: Column(
             children: [
               ListTile(
-                leading: const Icon(Icons.person_outline_rounded),
-                title: Text('${c.ownerName} · ${c.ownerRole}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: Text(c.baseUrl),
+                title: const Text('URL Server Aktif', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+                subtitle: Text(
+                  '${c.baseUrl} • ${c.wsConnected ? "Online" : "Offline"}',
+                  style: TextStyle(fontSize: 11.5, color: muted),
+                ),
+                trailing: FilledButton(
+                  onPressed: _showSwitchServerDialog,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: isDark ? Colors.white : const Color(0xFF0F172A),
+                    foregroundColor: isDark ? Colors.black : Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    minimumSize: const Size(0, 28),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  child: const Text('Ganti', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+                ),
               ),
-              const Divider(height: 1),
-              SwitchListTile(
-                secondary: const Icon(Icons.dark_mode_outlined),
-                title: const Text('Mode Gelap'),
-                value: c.isDark,
-                onChanged: (_) => c.toggleTheme(),
-              ),
-              const Divider(height: 1),
+              Divider(height: 1, color: borderCol, indent: 16, endIndent: 16),
               ListTile(
-                leading: const Icon(Icons.cloud_done_outlined),
-                title: const Text('Tes Konektor Google Drive'),
-                trailing: const Icon(Icons.play_arrow_rounded),
-                onTap: () async {
-                  try {
-                    final msg = await c.testGdriveConnector();
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+                title: const Text('Konektor Google Drive', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+                subtitle: Text('Cek status sinkronisasi rclone', style: TextStyle(fontSize: 11.5, color: muted)),
+                trailing: OutlinedButton(
+                  onPressed: () async {
+                    try {
+                      final msg = await c.testGdriveConnector();
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+                      }
+                    } catch (e) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+                      }
                     }
-                  } catch (e) {
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
-                    }
-                  }
-                },
+                  },
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    minimumSize: const Size(0, 28),
+                    side: BorderSide(color: borderCol),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  child: const Text('Tes', style: TextStyle(fontSize: 11.5)),
+                ),
               ),
             ],
           ),
         ),
-        const SizedBox(height: 16),
-        OutlinedButton.icon(
-          onPressed: c.logout,
-          icon: const Icon(Icons.logout_rounded, color: Color(0xFFDC2626)),
-          label: const Text('Putuskan & Keluar', style: TextStyle(color: Color(0xFFDC2626))),
-          style: OutlinedButton.styleFrom(
-            minimumSize: const Size.fromHeight(46),
-            side: const BorderSide(color: Color(0xFFDC2626)),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        const SizedBox(height: 18),
+        _SectionCap('TAMPILAN & PERFORMA', muted),
+        const SizedBox(height: 8),
+        Container(
+          decoration: BoxDecoration(
+            color: cardBg,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: borderCol),
+          ),
+          child: Column(
+            children: [
+              SwitchListTile(
+                title: const Text('Tema AMOLED Hitam Pekat', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+                subtitle: Text('True OLED #000000 hemat baterai', style: TextStyle(fontSize: 11.5, color: muted)),
+                value: c.isDark,
+                onChanged: (_) => c.toggleTheme(),
+              ),
+              Divider(height: 1, color: borderCol, indent: 16, endIndent: 16),
+              ListTile(
+                title: const Text('Refresh Rate Layar', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+                subtitle: Text('High Refresh Rate 120fps aktif otomatis', style: TextStyle(fontSize: 11.5, color: muted)),
+                trailing: const Text(
+                  '120Hz',
+                  style: TextStyle(color: Color(0xFF22C55E), fontWeight: FontWeight.w800, fontSize: 12),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        _SectionCap('SESI & KEAMANAN', muted),
+        const SizedBox(height: 8),
+        Container(
+          decoration: BoxDecoration(
+            color: cardBg,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: borderCol),
+          ),
+          child: Column(
+            children: [
+              ListTile(
+                title: Text('${c.ownerName} • ${c.ownerRole}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                subtitle: Text('Token: MuseBox Android APK (Aktif)', style: TextStyle(fontSize: 11.5, color: muted)),
+              ),
+              Divider(height: 1, color: borderCol, indent: 16, endIndent: 16),
+              ListTile(
+                title: const Text(
+                  'Putuskan Koneksi & Keluar',
+                  style: TextStyle(
+                    color: Color(0xFFEF4444),
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13.5,
+                  ),
+                ),
+                onTap: c.logout,
+              ),
+            ],
           ),
         ),
       ],
+    );
+  }
+}
+
+class _SectionCap extends StatelessWidget {
+  final String text;
+  final Color color;
+  const _SectionCap(this.text, this.color);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 4),
+      child: Text(
+        text,
+        style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, letterSpacing: 0.5, color: color),
+      ),
+    );
+  }
+}
+
+class _KpiTile extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color bg;
+  final Color border;
+  final Color muted;
+  final Color? valueColor;
+
+  const _KpiTile({
+    required this.label,
+    required this.value,
+    required this.bg,
+    required this.border,
+    required this.muted,
+    this.valueColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: muted)),
+          const SizedBox(height: 4),
+          Text(
+            value,
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: valueColor),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TagFilterPill extends StatelessWidget {
+  final String label;
+  final bool active;
+  final bool isDark;
+  final Color bg;
+  final Color border;
+  final Color muted;
+  final VoidCallback onTap;
+
+  const _TagFilterPill({
+    required this.label,
+    required this.active,
+    required this.isDark,
+    required this.bg,
+    required this.border,
+    required this.muted,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: active ? (isDark ? Colors.white : const Color(0xFF0F172A)) : bg,
+          borderRadius: BorderRadius.circular(8),
+          border: active ? null : Border.all(color: border),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+            color: active ? (isDark ? Colors.black : Colors.white) : muted,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _VaultSeg extends StatelessWidget {
+  final String label;
+  final bool active;
+  final bool isDark;
+  final VoidCallback onTap;
+  const _VaultSeg(this.label, this.active, this.isDark, this.onTap);
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          decoration: BoxDecoration(
+            color: active ? (isDark ? Colors.white : const Color(0xFF0F172A)) : Colors.transparent,
+            borderRadius: BorderRadius.circular(9),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+              color: active
+                  ? (isDark ? Colors.black : Colors.white)
+                  : (isDark ? const Color(0xFF8E8E93) : const Color(0xFF64748B)),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

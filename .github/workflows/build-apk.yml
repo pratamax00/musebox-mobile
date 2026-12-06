@@ -29,6 +29,72 @@ jobs:
           flutter create --platforms=android --org com.pratamax --project-name musebox_mobile .
           rm -rf test
 
+      - name: Generate OLED MuseBox Android Launcher Icons
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 - <<'PY'
+          from PIL import Image, ImageDraw
+          from pathlib import Path
+
+          def render_icon(size: int) -> Image.Image:
+              img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+              d = ImageDraw.Draw(img)
+              s = size / 72.0
+
+              # Rounded dark carbon tile
+              pad = round(2 * s)
+              rad = round(18 * s)
+              d.rounded_rectangle(
+                  [pad, pad, size - pad, size - pad],
+                  radius=rad,
+                  fill=(20, 20, 20, 255),
+                  outline=(38, 38, 38, 255),
+                  width=max(1, round(1.5 * s)),
+              )
+
+              # Outer Hex-Box wireframe
+              hex_pts = [
+                  (39 * s, 17 * s),
+                  (58 * s, 27 * s),
+                  (58 * s, 49 * s),
+                  (39 * s, 59 * s),
+                  (20 * s, 49 * s),
+                  (20 * s, 27 * s),
+                  (39 * s, 17 * s),
+              ]
+              d.line(hex_pts, fill=(74, 74, 74, 255), width=max(2, round(2.5 * s)), joint="curve")
+
+              # Inner bold white M prism
+              m_pts = [
+                  (29 * s, 56 * s),
+                  (29 * s, 34 * s),
+                  (42 * s, 45 * s),
+                  (55 * s, 34 * s),
+                  (55 * s, 56 * s),
+              ]
+              d.line(m_pts, fill=(255, 255, 255, 255), width=max(2, round(3.8 * s)), joint="curve")
+
+              # Live emerald node at top vertex
+              r = 4.2 * s
+              cx, cy = 39 * s, 16.5 * s
+              d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(34, 197, 94, 255))
+              return img
+
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+          res_dir = Path("android/app/src/main/res")
+          for folder, px in sizes.items():
+              out = res_dir / folder / "ic_launcher.png"
+              out.parent.mkdir(parents=True, exist_ok=True)
+              render_icon(px).save(out, "PNG")
+              print(f"Generated {out} ({px}x{px})")
+          PY
+
       - name: Configure AndroidManifest for LAN HTTP & App Label
         run: |
           python3 - <<'PY'
@@ -54,8 +120,6 @@ jobs:
 
           text = re.sub(r'android:label="[^"]*"', 'android:label="MuseBox"', text, count=1)
           manifest.write_text(text, encoding="utf-8")
-          print("Updated AndroidManifest.xml:")
-          print(text)
           PY
 
       - name: Install dependencies
