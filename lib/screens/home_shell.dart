@@ -48,6 +48,27 @@ class _HomeShellState extends State<HomeShell> {
     super.dispose();
   }
 
+  Future<void> _openRoom(RoomItem room) async {
+    widget.client.hapticSelect();
+    await Navigator.of(context).push(
+      PageRouteBuilder(
+        transitionDuration: const Duration(milliseconds: 230),
+        reverseTransitionDuration: const Duration(milliseconds: 200),
+        pageBuilder: (_, __, ___) => ChatRoomScreen(client: widget.client, room: room),
+        transitionsBuilder: (_, anim, __, child) {
+          final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
+          return SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0.08, 0),
+              end: Offset.zero,
+            ).animate(curved),
+            child: FadeTransition(opacity: curved, child: child),
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _openExternalUrl(String url) async {
     final uri = Uri.tryParse(url);
     if (uri == null) return;
@@ -241,11 +262,7 @@ class _HomeShellState extends State<HomeShell> {
                               );
                               if (ctx.mounted) Navigator.pop(ctx);
                               if (mounted) {
-                                Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (_) => ChatRoomScreen(client: widget.client, room: room),
-                                  ),
-                                );
+                                _openRoom(room);
                               }
                             } catch (e) {
                               setModalState(() => creating = false);
@@ -842,14 +859,32 @@ class _HomeShellState extends State<HomeShell> {
                       ),
                     ),
                   Expanded(
-                    child: IndexedStack(
-                      index: _tab,
-                      children: [
-                        _buildRoomsTab(context, isDark),
-                        _buildAccountsTab(context, isDark),
-                        _buildVaultTab(context, isDark),
-                        _buildSettingsTab(context, isDark),
-                      ],
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 190),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      transitionBuilder: (child, anim) {
+                        return FadeTransition(
+                          opacity: anim,
+                          child: SlideTransition(
+                            position: Tween<Offset>(
+                              begin: const Offset(0.025, 0),
+                              end: Offset.zero,
+                            ).animate(anim),
+                            child: child,
+                          ),
+                        );
+                      },
+                      child: KeyedSubtree(
+                        key: ValueKey<int>(_tab),
+                        child: _tab == 0
+                            ? _buildRoomsTab(context, isDark)
+                            : (_tab == 1
+                                ? _buildAccountsTab(context, isDark)
+                                : (_tab == 2
+                                    ? _buildVaultTab(context, isDark)
+                                    : _buildSettingsTab(context, isDark))),
+                      ),
                     ),
                   ),
                 ],
@@ -1123,7 +1158,10 @@ class _HomeShellState extends State<HomeShell> {
             decoration: InputDecoration(
               prefixIcon: Icon(Icons.search_rounded, size: 19, color: muted),
               hintText: 'Cari ruang, agen, atau folder...',
-              hintStyle: TextStyle(color: muted, fontSize: 13.5),
+              hintStyle: TextStyle(
+                color: isDark ? const Color(0xFF4A4A54) : const Color(0xFF94A3B8),
+                fontSize: 13.5,
+              ),
               isDense: true,
               filled: true,
               fillColor: cardBg,
@@ -1267,11 +1305,7 @@ class _HomeShellState extends State<HomeShell> {
                                 _toggleRoomSelect(r.id);
                                 return;
                               }
-                              Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => ChatRoomScreen(client: c, room: r),
-                                ),
-                              );
+                              _openRoom(r);
                             },
                             child: AnimatedContainer(
                               duration: const Duration(milliseconds: 140),
@@ -1653,12 +1687,8 @@ class _HomeShellState extends State<HomeShell> {
                             FilledButton(
                               onPressed: () async {
                                 final dm = await c.openOrCreateDm(a);
-                                if (context.mounted) {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) => ChatRoomScreen(client: c, room: dm),
-                                    ),
-                                  );
+                                if (mounted) {
+                                  _openRoom(dm);
                                 }
                               },
                               style: FilledButton.styleFrom(

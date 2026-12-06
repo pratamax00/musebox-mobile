@@ -13,6 +13,16 @@ Color _parseHex(String hex) {
   return const Color(0xFF38BDF8);
 }
 
+/// Ensures sender name colors are always vivid and legible on OLED dark surfaces.
+Color _oledVividColor(Color base, bool isDark) {
+  if (!isDark) return base;
+  final hsl = HSLColor.fromColor(base);
+  return hsl
+      .withSaturation(hsl.saturation < 0.55 ? 0.72 : hsl.saturation)
+      .withLightness(hsl.lightness < 0.64 ? 0.68 : hsl.lightness)
+      .toColor();
+}
+
 class ChatRoomScreen extends StatefulWidget {
   final MuseBoxClient client;
   final RoomItem room;
@@ -807,21 +817,20 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
       );
     }
 
-    // Soft, eye-friendly OLED contrast:
-    // Human bubble: Elevated Graphite (#242429) — zero harsh white glare!
-    // Agent bubble: Deep Carbon (#121215) with colored avatar + crisp header divider
-    final accColor = acc != null ? _parseHex(acc.color) : const Color(0xFF38BDF8);
+    final rawAccColor = acc != null ? _parseHex(acc.color) : const Color(0xFF38BDF8);
+    final accColor = _oledVividColor(rawAccColor, isDark);
+    final ownerNameColor = isDark ? const Color(0xFF60A5FA) : const Color(0xFF93C5FD);
     final bubbleBg = isHuman
-        ? (isDark ? const Color(0xFF242429) : const Color(0xFF18181B))
+        ? (isDark ? const Color(0xFF1F222A) : const Color(0xFF18181B))
         : (isDark ? const Color(0xFF121215) : Colors.white);
     final bubbleBorder = isSelected
         ? const Color(0xFF22C55E)
         : (isHuman
-            ? (isDark ? const Color(0xFF383842) : const Color(0xFF27272A))
+            ? (isDark ? const Color(0xFF323744) : const Color(0xFF27272A))
             : (isDark ? const Color(0xFF232329) : const Color(0xFFE2E8F0)));
     final bodyColor = isHuman
         ? const Color(0xFFF4F4F5)
-        : (isDark ? const Color(0xFFE4E4E7) : const Color(0xFF0F172A));
+        : (isDark ? const Color(0xFFEAEAEF) : const Color(0xFF0F172A));
     final dividerCol = isHuman
         ? Colors.white.withValues(alpha: 0.08)
         : (isDark ? const Color(0xFF222228) : const Color(0xFFF1F5F9));
@@ -845,9 +854,9 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
         child: Align(
           alignment: isHuman ? Alignment.centerRight : Alignment.centerLeft,
           child: Container(
-            constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.86),
+            constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.88),
             margin: const EdgeInsets.only(bottom: 10),
-            padding: const EdgeInsets.fromLTRB(13, 10, 13, 9),
+            padding: const EdgeInsets.fromLTRB(13, 9, 13, 9),
             decoration: BoxDecoration(
               color: bubbleBg,
               borderRadius: BorderRadius.only(
@@ -864,135 +873,124 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Clear, unmistakable Sender Header Row
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (!isHuman) ...[
-                      Container(
-                        width: 22,
-                        height: 22,
-                        margin: const EdgeInsets.only(right: 8),
-                        decoration: BoxDecoration(
-                          color: accColor.withValues(alpha: 0.18),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        alignment: Alignment.center,
-                        child: Text(
-                          acc != null && acc.displayName.isNotEmpty
-                              ? acc.displayName[0].toUpperCase()
-                              : 'A',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                            color: accColor,
+                // Single-line compact header: Avatar + Vivid Colored Name + Role/Ketua + Tags + Hop
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  physics: const BouncingScrollPhysics(),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (!isHuman)
+                        Container(
+                          width: 20,
+                          height: 20,
+                          margin: const EdgeInsets.only(right: 7),
+                          decoration: BoxDecoration(
+                            color: accColor.withValues(alpha: 0.18),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            acc != null && acc.displayName.isNotEmpty
+                                ? acc.displayName[0].toUpperCase()
+                                : 'A',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: accColor,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
-                    Flexible(
-                      child: Text(
+                      Text(
                         isHuman
                             ? widget.client.ownerName
                             : (acc?.displayName ?? 'Agen'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 12,
+                          fontSize: 12.5,
                           fontWeight: FontWeight.w800,
-                          letterSpacing: 0.1,
-                          color: isHuman ? const Color(0xFFA1A1AA) : accColor,
+                          color: isHuman ? ownerNameColor : accColor,
                         ),
                       ),
-                    ),
-                    if (isHuman && widget.client.ownerRole.isNotEmpty) ...[
-                      const SizedBox(width: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.08),
-                          borderRadius: BorderRadius.circular(99),
+                      if (isHuman && widget.client.ownerRole.isNotEmpty) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: ownerNameColor.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                          child: Text(
+                            widget.client.ownerRole,
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
+                              color: ownerNameColor,
+                            ),
+                          ),
                         ),
-                        child: Text(
-                          widget.client.ownerRole,
+                      ],
+                      if (isLead) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF262010),
+                            borderRadius: BorderRadius.circular(5),
+                            border: Border.all(color: const Color(0xFF523E14)),
+                          ),
+                          child: const Text(
+                            'Ketua',
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFFF59E0B),
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (!isHuman && acc != null && acc.tags.isNotEmpty)
+                        ...acc.tags.take(2).map((t) => Container(
+                              margin: const EdgeInsets.only(left: 5),
+                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: accColor.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(5),
+                              ),
+                              child: Text(
+                                '#$t',
+                                style: TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: accColor,
+                                ),
+                              ),
+                            )),
+                      if (!isHuman && m.hopIndex > 0) ...[
+                        const SizedBox(width: 6),
+                        Text(
+                          'estafet #${m.hopIndex}',
                           style: const TextStyle(
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFFD4D4D8),
-                          ),
-                        ),
-                      ),
-                    ],
-                    if (isLead) ...[
-                      const SizedBox(width: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF262010),
-                          borderRadius: BorderRadius.circular(99),
-                          border: Border.all(color: const Color(0xFF523E14)),
-                        ),
-                        child: const Text(
-                          'Ketua',
-                          style: TextStyle(
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFFF59E0B),
-                          ),
-                        ),
-                      ),
-                    ],
-                    if (!isHuman && m.hopIndex > 0) ...[
-                      const SizedBox(width: 6),
-                      Text(
-                        'estafet #${m.hopIndex}',
-                        style: const TextStyle(
-                          fontSize: 10,
-                          color: Color(0xFF8E8E93),
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                    if (isBookmarked) ...[
-                      const SizedBox(width: 5),
-                      const Icon(
-                        Icons.bookmark_rounded,
-                        size: 13,
-                        color: Color(0xFFF59E0B),
-                      ),
-                    ],
-                  ],
-                ),
-                if (!isHuman && acc != null && acc.tags.isNotEmpty) ...[
-                  const SizedBox(height: 5),
-                  Wrap(
-                    spacing: 4,
-                    runSpacing: 3,
-                    children: acc.tags.take(3).map((t) {
-                      return Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                        decoration: BoxDecoration(
-                          color: isDark ? const Color(0xFF1C1C21) : const Color(0xFFF1F5F9),
-                          borderRadius: BorderRadius.circular(5),
-                        ),
-                        child: Text(
-                          '#$t',
-                          style: TextStyle(
-                            fontSize: 9.5,
+                            fontSize: 10,
+                            color: Color(0xFF8E8E93),
                             fontWeight: FontWeight.w600,
-                            color: isDark ? const Color(0xFFA1A1AA) : const Color(0xFF475569),
                           ),
                         ),
-                      );
-                    }).toList(),
+                      ],
+                      if (isBookmarked) ...[
+                        const SizedBox(width: 5),
+                        const Icon(
+                          Icons.bookmark_rounded,
+                          size: 13,
+                          color: Color(0xFFF59E0B),
+                        ),
+                      ],
+                    ],
                   ),
-                ],
-                // Hairline visual separator so Sender Header & Message Body are 100% distinct
+                ),
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 7),
                   child: Container(height: 1, color: dividerCol),
                 ),
-                // Message Body
                 Text(
                   m.content,
                   style: TextStyle(

@@ -4,6 +4,16 @@ All notable changes to **MuseBox Mobile** are documented in this file.
 
 ---
 
+## [1.5.0] - 2026-12-06
+
+### Improved
+- **Vivid Colored Single-Line Chat Headers**: OLED-brightened sender names (`HSL` luminance normalizer for agents + sky accent for owner) with avatar, `Ketua` badge, `#tags`, and `estafet #N` neatly aligned in 1 single horizontal row above a hairline divider.
+- **Smooth 120fps Transitions**: Added `AnimatedSwitcher` (fade + slide) between bottom tabs and custom `PageRouteBuilder` slide-fade transition when entering/exiting chat rooms.
+- **Dim Form Placeholders & Password Toggle**: Fixed overly bright placeholder text in Login/Search inputs (`#4A4A54`) so empty fields never look pre-filled, plus password visibility toggle.
+- **PX-CLONE Micro-Detail Polish**: Consistent `1px` bordered carbon surfaces, tactile segmented tabs, and refined button heights.
+
+---
+
 ## [1.4.0] - 2026-12-06
 
 ### Improved

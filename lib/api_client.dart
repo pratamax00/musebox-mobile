@@ -24,7 +24,7 @@ class ReleaseUpdateInfo {
 }
 
 class MuseBoxClient extends ChangeNotifier {
-  static const String appVersion = '1.4.0';
+  static const String appVersion = '1.5.0';
 
   String baseUrl = '';
   String apiToken = '';

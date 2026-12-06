@@ -18,15 +18,14 @@ class _SetupScreenState extends State<SetupScreen> {
   final TextEditingController _tokenCtrl = TextEditingController();
 
   bool _useTokenMode = false;
+  bool _obscurePass = true;
   bool _busy = false;
   String? _error;
 
   @override
   void initState() {
     super.initState();
-    _urlCtrl = TextEditingController(
-      text: widget.client.baseUrl.isNotEmpty ? widget.client.baseUrl : 'http://192.168.1.100:8105',
-    );
+    _urlCtrl = TextEditingController(text: widget.client.baseUrl);
   }
 
   @override
@@ -66,15 +65,17 @@ class _SetupScreenState extends State<SetupScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardBg = isDark ? const Color(0xFF141414) : Colors.white;
-    final borderCol = isDark ? const Color(0xFF242424) : const Color(0xFFE2E8F0);
-    final inputBg = isDark ? const Color(0xFF0A0A0A) : const Color(0xFFF8FAFC);
-    final muted = isDark ? const Color(0xFF8E8E93) : const Color(0xFF64748B);
+    final cardBg = isDark ? const Color(0xFF121215) : Colors.white;
+    final borderCol = isDark ? const Color(0xFF232329) : const Color(0xFFE2E8F0);
+    final inputBg = isDark ? const Color(0xFF0A0A0D) : const Color(0xFFF8FAFC);
+    final muted = isDark ? const Color(0xFF71717A) : const Color(0xFF64748B);
+    final textCol = isDark ? const Color(0xFFE4E4E7) : const Color(0xFF0F172A);
 
     return Scaffold(
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
+            physics: const BouncingScrollPhysics(),
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
@@ -111,7 +112,7 @@ class _SetupScreenState extends State<SetupScreen> {
                     padding: const EdgeInsets.all(20),
                     decoration: BoxDecoration(
                       color: cardBg,
-                      borderRadius: BorderRadius.circular(20),
+                      borderRadius: BorderRadius.circular(18),
                       border: Border.all(color: borderCol),
                     ),
                     child: Column(
@@ -121,7 +122,7 @@ class _SetupScreenState extends State<SetupScreen> {
                           padding: const EdgeInsets.all(4),
                           decoration: BoxDecoration(
                             color: inputBg,
-                            borderRadius: BorderRadius.circular(12),
+                            borderRadius: BorderRadius.circular(11),
                             border: Border.all(color: borderCol),
                           ),
                           child: Row(
@@ -151,8 +152,11 @@ class _SetupScreenState extends State<SetupScreen> {
                         TextField(
                           controller: _urlCtrl,
                           keyboardType: TextInputType.url,
+                          style: TextStyle(color: textCol, fontSize: 14),
                           decoration: _inputDeco(
-                            hint: 'http://100.x.x.x:8105 atau https://...',
+                            hint: 'http://100.x.x.x:8105 atau http://192.168.x.x:8105',
+                            icon: Icons.dns_outlined,
+                            isDark: isDark,
                             bg: inputBg,
                             border: borderCol,
                           ),
@@ -163,8 +167,11 @@ class _SetupScreenState extends State<SetupScreen> {
                           const SizedBox(height: 6),
                           TextField(
                             controller: _userCtrl,
+                            style: TextStyle(color: textCol, fontSize: 14),
                             decoration: _inputDeco(
-                              hint: 'Masukkan username',
+                              hint: 'Ketik username...',
+                              icon: Icons.person_outline_rounded,
+                              isDark: isDark,
                               bg: inputBg,
                               border: borderCol,
                             ),
@@ -174,11 +181,22 @@ class _SetupScreenState extends State<SetupScreen> {
                           const SizedBox(height: 6),
                           TextField(
                             controller: _passCtrl,
-                            obscureText: true,
+                            obscureText: _obscurePass,
+                            style: TextStyle(color: textCol, fontSize: 14),
                             decoration: _inputDeco(
-                              hint: 'Masukkan password',
+                              hint: 'Ketik password...',
+                              icon: Icons.lock_outline_rounded,
+                              isDark: isDark,
                               bg: inputBg,
                               border: borderCol,
+                              suffix: IconButton(
+                                icon: Icon(
+                                  _obscurePass ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                                  size: 18,
+                                  color: const Color(0xFF52525B),
+                                ),
+                                onPressed: () => setState(() => _obscurePass = !_obscurePass),
+                              ),
                             ),
                             onSubmitted: (_) => _busy ? null : _submit(),
                           ),
@@ -187,8 +205,11 @@ class _SetupScreenState extends State<SetupScreen> {
                           const SizedBox(height: 6),
                           TextField(
                             controller: _tokenCtrl,
+                            style: TextStyle(color: textCol, fontSize: 14),
                             decoration: _inputDeco(
-                              hint: 'Tempel token dari Web -> Konektor & API',
+                              hint: 'Tempel token mbx_... dari Web',
+                              icon: Icons.vpn_key_outlined,
+                              isDark: isDark,
                               bg: inputBg,
                               border: borderCol,
                             ),
@@ -222,7 +243,7 @@ class _SetupScreenState extends State<SetupScreen> {
                           style: FilledButton.styleFrom(
                             backgroundColor: isDark ? const Color(0xFFD4D4D8) : const Color(0xFF18181B),
                             foregroundColor: isDark ? const Color(0xFF09090B) : Colors.white,
-                            minimumSize: const Size.fromHeight(48),
+                            minimumSize: const Size.fromHeight(46),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12),
                             ),
@@ -265,11 +286,11 @@ class _SetupScreenState extends State<SetupScreen> {
                               ),
                               Expanded(
                                 child: Text(
-                                  'Mendukung LAN, Tailscale VPN, maupun domain HTTPS. Login akun otomatis mencetak Bearer token perangkat.',
+                                  'Mendukung Tailscale VPN, Wi-Fi LAN, maupun HTTPS. Login otomatis mencetak Bearer token perangkat.',
                                   style: TextStyle(
                                     fontSize: 11.5,
                                     height: 1.38,
-                                    color: isDark ? const Color(0xFFA3A3A3) : const Color(0xFF166534),
+                                    color: isDark ? const Color(0xFF8E8E93) : const Color(0xFF166534),
                                   ),
                                 ),
                               ),
@@ -281,7 +302,7 @@ class _SetupScreenState extends State<SetupScreen> {
                   ),
                   const SizedBox(height: 20),
                   Text(
-                    'MuseBox v1.1 • Rust Axum API + Flutter 120fps',
+                    'MuseBox v${MuseBoxClient.appVersion} · Rust Axum API + Flutter 120fps',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 11, color: muted),
                   ),
@@ -296,26 +317,40 @@ class _SetupScreenState extends State<SetupScreen> {
 
   InputDecoration _inputDeco({
     required String hint,
+    required IconData icon,
+    required bool isDark,
     required Color bg,
     required Color border,
+    Widget? suffix,
   }) {
     return InputDecoration(
       hintText: hint,
+      hintStyle: TextStyle(
+        color: isDark ? const Color(0xFF4A4A54) : const Color(0xFF94A3B8),
+        fontSize: 13.5,
+        fontWeight: FontWeight.w400,
+      ),
+      prefixIcon: Icon(
+        icon,
+        size: 18,
+        color: isDark ? const Color(0xFF52525B) : const Color(0xFF94A3B8),
+      ),
+      suffixIcon: suffix,
       isDense: true,
       filled: true,
       fillColor: bg,
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(11),
         borderSide: BorderSide(color: border),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(11),
         borderSide: BorderSide(color: border),
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: Color(0xFF737373)),
+        borderRadius: BorderRadius.circular(11),
+        borderSide: BorderSide(color: isDark ? const Color(0xFF52525B) : const Color(0xFF64748B)),
       ),
     );
   }
@@ -331,9 +366,9 @@ class _FieldLabel extends StatelessWidget {
     return Text(
       text,
       style: TextStyle(
-        fontSize: 11,
+        fontSize: 10.5,
         fontWeight: FontWeight.w700,
-        letterSpacing: 0.4,
+        letterSpacing: 0.5,
         color: color,
       ),
     );
@@ -361,18 +396,19 @@ class _SegBtn extends StatelessWidget {
         duration: const Duration(milliseconds: 160),
         padding: const EdgeInsets.symmetric(vertical: 9),
         decoration: BoxDecoration(
-          color: active ? (isDark ? const Color(0xFF27272A) : const Color(0xFF18181B)) : Colors.transparent,
-          borderRadius: BorderRadius.circular(9),
+          color: active ? (isDark ? const Color(0xFF27272D) : const Color(0xFF18181B)) : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+          border: active && isDark ? Border.all(color: const Color(0xFF3A3A44)) : null,
         ),
         alignment: Alignment.center,
         child: Text(
           label,
           style: TextStyle(
             fontSize: 12.5,
-            fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+            fontWeight: active ? FontWeight.w700 : FontWeight.w500,
             color: active
                 ? const Color(0xFFF4F4F5)
-                : (isDark ? const Color(0xFF8E8E93) : const Color(0xFF64748B)),
+                : (isDark ? const Color(0xFF71717A) : const Color(0xFF64748B)),
           ),
         ),
       ),
