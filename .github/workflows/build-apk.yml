@@ -1,9 +1,12 @@
-name: Build MuseBox Android APK
+name: Build & Release MuseBox APK
 
 on:
   push:
     branches: [ main ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-apk:
@@ -11,6 +14,14 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Read app version from pubspec.yaml
+        id: meta
+        run: |
+          VER=$(grep -E '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VER" >> "$GITHUB_OUTPUT"
+          echo "Building MuseBox v$VER"
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
@@ -29,6 +40,63 @@ jobs:
           flutter create --platforms=android --org com.pratamax --project-name musebox_mobile .
           rm -rf test
 
+      - name: Configure Persistent Release Keystore (if secrets set)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > android/app/release-keystore.jks
+            python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          store_pw = os.environ["KEYSTORE_PASSWORD"]
+          key_pw = os.environ.get("KEY_PASSWORD") or store_pw
+          alias = os.environ.get("KEY_ALIAS") or "musebox"
+          Path("android/key.properties").write_text(
+              f"storePassword={store_pw}\nkeyPassword={key_pw}\nkeyAlias={alias}\nstoreFile=release-keystore.jks\n",
+              encoding="utf-8",
+          )
+
+          kts = Path("android/app/build.gradle.kts")
+          if kts.exists():
+              txt = kts.read_text(encoding="utf-8")
+              header = (
+                  "import java.util.Properties\n"
+                  "import java.io.FileInputStream\n\n"
+                  "val keystoreProperties = Properties()\n"
+                  "val keystorePropertiesFile = rootProject.file(\"key.properties\")\n"
+                  "if (keystorePropertiesFile.exists()) {\n"
+                  "    keystoreProperties.load(FileInputStream(keystorePropertiesFile))\n"
+                  "}\n\n"
+              )
+              txt = header + txt
+              signing_block = (
+                  "    signingConfigs {\n"
+                  "        create(\"release\") {\n"
+                  "            keyAlias = keystoreProperties.getProperty(\"keyAlias\")\n"
+                  "            keyPassword = keystoreProperties.getProperty(\"keyPassword\")\n"
+                  "            storeFile = file(keystoreProperties.getProperty(\"storeFile\"))\n"
+                  "            storePassword = keystoreProperties.getProperty(\"storePassword\")\n"
+                  "        }\n"
+                  "    }\n\n"
+                  "    buildTypes {"
+              )
+              txt = txt.replace("    buildTypes {", signing_block, 1)
+              txt = txt.replace(
+                  'signingConfig = signingConfigs.getByName("debug")',
+                  'signingConfig = signingConfigs.getByName("release")',
+              )
+              kts.write_text(txt, encoding="utf-8")
+              print("Configured release keystore in build.gradle.kts")
+          PY
+          else
+            echo "No KEYSTORE_BASE64 secret configured yet; building with default debug signing."
+          fi
+
       - name: Generate 4x Supersampled Flagship MuseBox Launcher Icons
         run: |
           python3 -m pip install --quiet pillow
@@ -37,7 +105,6 @@ jobs:
           from pathlib import Path
 
           def render_icon(target_size: int) -> Image.Image:
-              # 4x supersampling for razor-sharp anti-aliased edges
               hi = target_size * 4
               img = Image.new("RGBA", (hi, hi), (0, 0, 0, 0))
               d = ImageDraw.Draw(img)
@@ -53,22 +120,18 @@ jobs:
                   width=max(2, round(1.5 * s)),
               )
 
-              # Left vertical isometric pillar (Pure White)
               d.polygon(
                   [(15 * s, 23 * s), (25 * s, 17 * s), (25 * s, 49 * s), (15 * s, 55 * s)],
                   fill=(255, 255, 255, 255),
               )
-              # Right vertical isometric pillar (Pure White)
               d.polygon(
                   [(47 * s, 17 * s), (57 * s, 23 * s), (57 * s, 55 * s), (47 * s, 49 * s)],
                   fill=(255, 255, 255, 255),
               )
-              # Left diagonal folded ribbon (Shadow facet #A3A3A3)
               d.polygon(
                   [(22 * s, 18 * s), (36 * s, 32 * s), (36 * s, 42 * s), (22 * s, 28 * s)],
                   fill=(163, 163, 163, 255),
               )
-              # Right diagonal folded ribbon (Lit facet #E5E5E5)
               d.polygon(
                   [(50 * s, 18 * s), (50 * s, 28 * s), (36 * s, 42 * s), (36 * s, 32 * s)],
                   fill=(229, 229, 229, 255),
@@ -87,7 +150,6 @@ jobs:
               out = res_dir / folder / "ic_launcher.png"
               out.parent.mkdir(parents=True, exist_ok=True)
               render_icon(px).save(out, "PNG")
-              print(f"Generated {out} ({px}x{px})")
           PY
 
       - name: Configure AndroidManifest for LAN HTTP & App Label
@@ -153,7 +215,6 @@ jobs:
               }}
           }}
           """.replace("\n          ", "\n"), encoding="utf-8")
-          print("Patched", target)
           PY
 
       - name: Install dependencies
@@ -171,9 +232,23 @@ jobs:
           cp build/app/outputs/flutter-apk/app-release.apk dist/MuseBox-Android.apk
           ls -lh dist/MuseBox-Android.apk
 
-      - name: Upload MuseBox Android APK
+      - name: Upload MuseBox Android APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: MuseBox-Android-APK
           path: dist/MuseBox-Android.apk
           retention-days: 30
+
+      - name: Publish GitHub Release (Direct APK Download)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: MuseBox Android ${{ steps.meta.outputs.tag }}
+          body: |
+            ### MuseBox Android Native APK (${{ steps.meta.outputs.tag }})
+            - OLED Monochrome `#000000` UI + 120Hz High Refresh Rate lock
+            - Android native navigation (hold-to-select multi-action, swipe-to-pin/read, double-back exit)
+            - Offline-first cache, persistent drafts, server switcher & live GitHub update checker
+            - Direct install `MuseBox-Android.apk` below (no unzip needed).
+          files: dist/MuseBox-Android.apk
+          make_latest: true

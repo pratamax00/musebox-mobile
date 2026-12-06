@@ -30,6 +30,7 @@ class ChatRoomScreen extends StatefulWidget {
 class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObserver {
   final List<MessageItem> _messages = [];
   final Set<String> _renderedIds = {};
+  final Set<String> _selectedMsgIds = {};
   final TextEditingController _inputCtrl = TextEditingController();
   final ScrollController _scrollCtrl = ScrollController();
 
@@ -39,6 +40,8 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
   bool _sending = false;
   bool _showScrollDown = false;
   String? _lastCreatedAtRaw;
+
+  bool get _isSelecting => _selectedMsgIds.isNotEmpty;
 
   RoomItem get _currentRoom {
     for (final r in widget.client.rooms) {
@@ -76,7 +79,6 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
     widget.client.activeRoomId = widget.room.id;
     widget.client.markRoomRead(widget.room.id);
 
-    // Restore per-room draft if available
     final draft = widget.client.roomDrafts[widget.room.id];
     if (draft != null && draft.isNotEmpty) {
       _inputCtrl.text = draft;
@@ -89,8 +91,8 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
     _sub = widget.client.events.listen(_onWsEvent);
     _loadInitial();
 
-    // Safety delta-sync every 3.5s when WS is offline or agents are working
     _deltaTimer = Timer.periodic(const Duration(milliseconds: 3500), (_) {
+      if (!widget.client.autoDeltaSync) return;
       final hasActivity = widget.client.roomActivities[widget.room.id]?.isNotEmpty ?? false;
       if (!widget.client.wsConnected || hasActivity) {
         _syncDelta();
@@ -115,9 +117,11 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       if (!widget.client.wsConnected) {
-        widget.client.connectWs();
+        widget.client.connectWs(resetBackoff: true);
       }
-      _syncDelta();
+      if (widget.client.autoDeltaSync) {
+        _syncDelta();
+      }
     }
   }
 
@@ -220,7 +224,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
   Future<void> _send() async {
     final text = _inputCtrl.text.trim();
     if (text.isEmpty || _sending) return;
-    HapticFeedback.lightImpact();
+    widget.client.hapticLight();
     setState(() => _sending = true);
     _inputCtrl.clear();
     try {
@@ -245,7 +249,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
   }
 
   Future<void> _stopRoom() async {
-    HapticFeedback.mediumImpact();
+    widget.client.hapticMedium();
     try {
       await widget.client.stopRoom(widget.room.id);
       if (!mounted) return;
@@ -264,7 +268,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
   }
 
   void _insertToken(String token) {
-    HapticFeedback.selectionClick();
+    widget.client.hapticSelect();
     final cur = _inputCtrl.text;
     final prefix = cur.isNotEmpty && !cur.endsWith(' ') ? '$cur ' : cur;
     final next = '$prefix$token ';
@@ -274,61 +278,56 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
     );
   }
 
-  void _showMessageActions(MessageItem m, AccountItem? acc) {
-    HapticFeedback.mediumImpact();
-    final isBookmarked = widget.client.bookmarks.any((b) => b.messageId == m.id);
-    showModalBottomSheet(
-      context: context,
-      showDragHandle: true,
-      backgroundColor: Theme.of(context).brightness == Brightness.dark
-          ? const Color(0xFF141414)
-          : Colors.white,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.copy_rounded),
-              title: const Text('Salin Pesan'),
-              onTap: () {
-                Clipboard.setData(ClipboardData(text: m.content));
-                Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Pesan disalin ke clipboard'),
-                    duration: Duration(seconds: 1),
-                  ),
-                );
-              },
-            ),
-            ListTile(
-              leading: Icon(isBookmarked ? Icons.bookmark_remove_rounded : Icons.bookmark_add_outlined),
-              title: Text(isBookmarked ? 'Hapus dari Favorit' : 'Simpan ke Favorit'),
-              onTap: () async {
-                Navigator.pop(ctx);
-                await widget.client.toggleBookmark(m.id);
-                if (!mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(isBookmarked ? 'Dihapus dari Favorit' : 'Disimpan ke Favorit'),
-                    duration: const Duration(seconds: 1),
-                  ),
-                );
-              },
-            ),
-            if (acc != null)
-              ListTile(
-                leading: const Icon(Icons.alternate_email_rounded),
-                title: Text('Mention @${acc.slug}'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _insertToken('@${acc.slug}');
-                },
-              ),
-          ],
-        ),
-      ),
+  void _toggleSelectMsg(String msgId) {
+    widget.client.hapticSelect();
+    setState(() {
+      if (!_selectedMsgIds.remove(msgId)) {
+        _selectedMsgIds.add(msgId);
+      }
+    });
+  }
+
+  void _copySelectedMessages() {
+    widget.client.hapticLight();
+    final picked = _messages.where((m) => _selectedMsgIds.contains(m.id)).toList();
+    final combined = picked.length == 1
+        ? picked.first.content
+        : picked.map((m) {
+            final acc = _accountById(m.senderAccountId);
+            final who = m.senderType == 'human'
+                ? widget.client.ownerName
+                : (acc?.displayName ?? 'Agen');
+            return '[$who]\n${m.content}';
+          }).join('\n\n');
+    Clipboard.setData(ClipboardData(text: combined));
+    setState(() => _selectedMsgIds.clear());
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('${picked.length} pesan disalin ke clipboard')),
     );
+  }
+
+  Future<void> _bookmarkSelectedMessages() async {
+    widget.client.hapticLight();
+    final ids = _selectedMsgIds.toList();
+    setState(() => _selectedMsgIds.clear());
+    for (final id in ids) {
+      await widget.client.toggleBookmark(id);
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${ids.length} pesan diperbarui di Favorit')),
+      );
+    }
+  }
+
+  void _mentionSelectedAgent() {
+    if (_selectedMsgIds.length != 1) return;
+    final m = _messages.firstWhere((e) => e.id == _selectedMsgIds.first);
+    final acc = _accountById(m.senderAccountId);
+    setState(() => _selectedMsgIds.clear());
+    if (acc != null) {
+      _insertToken('@${acc.slug}');
+    }
   }
 
   void _showRoomInfoSheet() {
@@ -504,169 +503,210 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
         final topBg = isDark ? const Color(0xFF0A0A0A) : Colors.white;
         final topBorder = isDark ? const Color(0xFF1F1F1F) : const Color(0xFFE2E8F0);
 
-        return Scaffold(
-          appBar: AppBar(
-            backgroundColor: topBg,
-            bottom: PreferredSize(
-              preferredSize: const Size.fromHeight(1),
-              child: Container(height: 1, color: topBorder),
-            ),
-            titleSpacing: 0,
-            title: InkWell(
-              onTap: _showRoomInfoSheet,
-              borderRadius: BorderRadius.circular(8),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            room.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Container(
-                          width: 7,
-                          height: 7,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: widget.client.wsConnected
-                                ? const Color(0xFF22C55E)
-                                : const Color(0xFFF59E0B),
-                          ),
-                        ),
-                      ],
+        final singleAgentSelected = _selectedMsgIds.length == 1 &&
+            _messages.any((m) => m.id == _selectedMsgIds.first && m.senderAccountId != null);
+
+        return PopScope(
+          canPop: !_isSelecting,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && _isSelecting) {
+              setState(() => _selectedMsgIds.clear());
+            }
+          },
+          child: Scaffold(
+            appBar: _isSelecting
+                ? AppBar(
+                    backgroundColor: isDark ? const Color(0xFF141414) : const Color(0xFFF1F5F9),
+                    leading: IconButton(
+                      icon: const Icon(Icons.close_rounded),
+                      onPressed: () => setState(() => _selectedMsgIds.clear()),
                     ),
-                    Text(
-                      lead != null
-                          ? 'Ketua: ${lead.displayName}${lead.quotaPct != null ? ' • Kuota ${lead.quotaPct}%' : ''}'
-                          : '${members.length} anggota',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: isDark ? const Color(0xFF8E8E93) : const Color(0xFF64748B),
+                    title: Text(
+                      '${_selectedMsgIds.length} dipilih',
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                    ),
+                    actions: [
+                      IconButton(
+                        icon: const Icon(Icons.copy_rounded),
+                        tooltip: 'Salin Pesan',
+                        onPressed: _copySelectedMessages,
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.bookmark_border_rounded),
+                        tooltip: 'Favorit',
+                        onPressed: _bookmarkSelectedMessages,
+                      ),
+                      if (singleAgentSelected)
+                        IconButton(
+                          icon: const Icon(Icons.alternate_email_rounded),
+                          tooltip: 'Mention Agen',
+                          onPressed: _mentionSelectedAgent,
+                        ),
+                    ],
+                  )
+                : AppBar(
+                    backgroundColor: topBg,
+                    bottom: PreferredSize(
+                      preferredSize: const Size.fromHeight(1),
+                      child: Container(height: 1, color: topBorder),
+                    ),
+                    titleSpacing: 0,
+                    title: InkWell(
+                      onTap: _showRoomInfoSheet,
+                      borderRadius: BorderRadius.circular(8),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    room.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Container(
+                                  width: 7,
+                                  height: 7,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: widget.client.wsConnected
+                                        ? const Color(0xFF22C55E)
+                                        : const Color(0xFFF59E0B),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Text(
+                              lead != null
+                                  ? 'Ketua: ${lead.displayName}${lead.quotaPct != null ? ' • Kuota ${lead.quotaPct}%' : ''}'
+                                  : '${members.length} anggota',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: isDark ? const Color(0xFF8E8E93) : const Color(0xFF64748B),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ],
-                ),
-              ),
-            ),
-            actions: [
-              if (acts.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(right: 4),
-                  child: TextButton(
-                    onPressed: _stopRoom,
-                    style: TextButton.styleFrom(
-                      backgroundColor: const Color(0xFF241111),
-                      foregroundColor: const Color(0xFFEF4444),
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      minimumSize: const Size(0, 30),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(99),
-                        side: const BorderSide(color: Color(0xFF4C1D1D)),
+                    actions: [
+                      if (acts.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 4),
+                          child: TextButton(
+                            onPressed: _stopRoom,
+                            style: TextButton.styleFrom(
+                              backgroundColor: const Color(0xFF241111),
+                              foregroundColor: const Color(0xFFEF4444),
+                              padding: const EdgeInsets.symmetric(horizontal: 12),
+                              minimumSize: const Size(0, 30),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(99),
+                                side: const BorderSide(color: Color(0xFF4C1D1D)),
+                              ),
+                            ),
+                            child: const Text('Stop', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+                          ),
+                        ),
+                      IconButton(
+                        icon: const Icon(Icons.more_vert_rounded),
+                        tooltip: 'Info Ruang & Anggota',
+                        onPressed: _showRoomInfoSheet,
                       ),
-                    ),
-                    child: const Text('Stop', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+                    ],
+                  ),
+            body: Column(
+              children: [
+                Expanded(
+                  child: Stack(
+                    children: [
+                      _loading
+                          ? _buildSkeletonList(isDark)
+                          : _messages.isEmpty
+                              ? Center(
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(24),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.chat_bubble_outline_rounded,
+                                          size: 42,
+                                          color: theme.hintColor.withValues(alpha: 0.45),
+                                        ),
+                                        const SizedBox(height: 12),
+                                        Text(
+                                          'Belum ada pesan di ruang ini',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            color: theme.hintColor,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          'Ketik pesan atau panggil @all / #tag di bawah.',
+                                          style: TextStyle(fontSize: 12.5, color: theme.hintColor),
+                                          textAlign: TextAlign.center,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                )
+                              : RefreshIndicator(
+                                  onRefresh: _loadInitial,
+                                  child: ListView.builder(
+                                    controller: _scrollCtrl,
+                                    physics: const AlwaysScrollableScrollPhysics(
+                                      parent: BouncingScrollPhysics(),
+                                    ),
+                                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 16),
+                                    itemCount: _messages.length,
+                                    itemBuilder: (context, idx) {
+                                      final m = _messages[idx];
+                                      final prev = idx > 0 ? _messages[idx - 1] : null;
+                                      final showDate = prev == null ||
+                                          prev.createdAt.year != m.createdAt.year ||
+                                          prev.createdAt.month != m.createdAt.month ||
+                                          prev.createdAt.day != m.createdAt.day;
+                                      return RepaintBoundary(
+                                        child: Column(
+                                          children: [
+                                            if (showDate)
+                                              _buildDateDivider(_formatDateLabel(m.createdAt), isDark),
+                                            _buildBubble(m, isDark),
+                                          ],
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ),
+                      if (_showScrollDown)
+                        Positioned(
+                          right: 14,
+                          bottom: 12,
+                          child: FloatingActionButton.small(
+                            backgroundColor: isDark ? const Color(0xFF1F1F1F) : Colors.white,
+                            foregroundColor: isDark ? Colors.white : Colors.black,
+                            onPressed: () => _scrollToBottom(),
+                            child: const Icon(Icons.keyboard_arrow_down_rounded),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
-              IconButton(
-                icon: const Icon(Icons.more_vert_rounded),
-                tooltip: 'Info Ruang & Anggota',
-                onPressed: _showRoomInfoSheet,
-              ),
-            ],
-          ),
-          body: Column(
-            children: [
-              Expanded(
-                child: Stack(
-                  children: [
-                    _loading
-                        ? _buildSkeletonList(isDark)
-                        : _messages.isEmpty
-                            ? Center(
-                                child: Padding(
-                                  padding: const EdgeInsets.all(24),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        Icons.chat_bubble_outline_rounded,
-                                        size: 42,
-                                        color: theme.hintColor.withValues(alpha: 0.45),
-                                      ),
-                                      const SizedBox(height: 12),
-                                      Text(
-                                        'Belum ada pesan di ruang ini',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          color: theme.hintColor,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        'Ketik pesan atau panggil @all / #tag di bawah.',
-                                        style: TextStyle(fontSize: 12.5, color: theme.hintColor),
-                                        textAlign: TextAlign.center,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              )
-                            : RefreshIndicator(
-                                onRefresh: _loadInitial,
-                                child: ListView.builder(
-                                  controller: _scrollCtrl,
-                                  physics: const AlwaysScrollableScrollPhysics(
-                                    parent: BouncingScrollPhysics(),
-                                  ),
-                                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 16),
-                                  itemCount: _messages.length,
-                                  itemBuilder: (context, idx) {
-                                    final m = _messages[idx];
-                                    final prev = idx > 0 ? _messages[idx - 1] : null;
-                                    final showDate = prev == null ||
-                                        prev.createdAt.year != m.createdAt.year ||
-                                        prev.createdAt.month != m.createdAt.month ||
-                                        prev.createdAt.day != m.createdAt.day;
-                                    return RepaintBoundary(
-                                      child: Column(
-                                        children: [
-                                          if (showDate)
-                                            _buildDateDivider(_formatDateLabel(m.createdAt), isDark),
-                                          _buildBubble(m, isDark),
-                                        ],
-                                      ),
-                                    );
-                                  },
-                                ),
-                              ),
-                    if (_showScrollDown)
-                      Positioned(
-                        right: 14,
-                        bottom: 12,
-                        child: FloatingActionButton.small(
-                          backgroundColor: isDark ? const Color(0xFF1F1F1F) : Colors.white,
-                          foregroundColor: isDark ? Colors.white : Colors.black,
-                          onPressed: () => _scrollToBottom(),
-                          child: const Icon(Icons.keyboard_arrow_down_rounded),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              if (acts.isNotEmpty) _buildActivityBanner(acts, isDark),
-              _buildQuickChipsBar(members, roomTags, isDark),
-              _buildComposer(isDark),
-            ],
+                if (acts.isNotEmpty) _buildActivityBanner(acts, isDark),
+                _buildQuickChipsBar(members, roomTags, isDark),
+                _buildComposer(isDark),
+              ],
+            ),
           ),
         );
       },
@@ -726,6 +766,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
     final acc = _accountById(m.senderAccountId);
     final isLead = acc != null && acc.id == _currentRoom.leadAccountId;
     final isBookmarked = widget.client.bookmarks.any((b) => b.messageId == m.id);
+    final isSelected = _selectedMsgIds.contains(m.id);
 
     if (isSystem) {
       return Padding(
@@ -750,7 +791,6 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
       );
     }
 
-    // OLED Monochrome signature: Stark White human bubble, Carbon agent bubble
     final bubbleBg = isHuman
         ? (isDark ? const Color(0xFFFFFFFF) : const Color(0xFF0F172A))
         : (isDark ? const Color(0xFF141414) : Colors.white);
@@ -764,142 +804,148 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
         ? (isDark ? const Color(0xFF737373) : Colors.white.withValues(alpha: 0.65))
         : const Color(0xFF737373);
 
-    return Align(
-      alignment: isHuman ? Alignment.centerRight : Alignment.centerLeft,
-      child: GestureDetector(
-        onLongPress: () => _showMessageActions(m, acc),
-        onTap: () => _showMessageActions(m, acc),
-        child: Container(
-          constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.84),
-          margin: const EdgeInsets.only(bottom: 10),
-          padding: const EdgeInsets.fromLTRB(13, 10, 13, 8),
-          decoration: BoxDecoration(
-            color: bubbleBg,
-            borderRadius: BorderRadius.only(
-              topLeft: const Radius.circular(16),
-              topRight: const Radius.circular(16),
-              bottomLeft: Radius.circular(isHuman ? 16 : 4),
-              bottomRight: Radius.circular(isHuman ? 4 : 16),
-            ),
-            border: isHuman
-                ? null
-                : Border.all(
-                    color: isDark ? const Color(0xFF262626) : const Color(0xFFE2E8F0),
-                  ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Flexible(
-                    child: Text(
-                      isHuman
-                          ? '${widget.client.ownerName}${widget.client.ownerRole.isNotEmpty ? ' • ${widget.client.ownerRole}' : ''}'
-                          : (acc?.displayName ?? 'Agen'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                        color: nameColor,
-                      ),
-                    ),
-                  ),
-                  if (isLead) ...[
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF262010),
-                        borderRadius: BorderRadius.circular(99),
-                        border: Border.all(color: const Color(0xFF523E14)),
-                      ),
-                      child: const Text(
-                        'Ketua',
-                        style: TextStyle(
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFFF59E0B),
-                        ),
-                      ),
-                    ),
-                  ],
-                  if (!isHuman && m.hopIndex > 0) ...[
-                    const SizedBox(width: 6),
-                    const Text(
-                      'estafet',
-                      style: TextStyle(
-                        fontSize: 10,
-                        color: Color(0xFF8E8E93),
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    Text(
-                      ' #${m.hopIndex}',
-                      style: const TextStyle(
-                        fontSize: 10,
-                        color: Color(0xFF8E8E93),
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                  if (isBookmarked) ...[
-                    const SizedBox(width: 5),
-                    Icon(
-                      Icons.bookmark_rounded,
-                      size: 13,
-                      color: isHuman
-                          ? (isDark ? Colors.black : Colors.white)
-                          : const Color(0xFFF59E0B),
-                    ),
-                  ],
-                ],
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onLongPress: () {
+        widget.client.hapticMedium();
+        _toggleSelectMsg(m.id);
+      },
+      onTap: _isSelecting ? () => _toggleSelectMsg(m.id) : null,
+      child: Container(
+        width: double.infinity,
+        color: isSelected
+            ? (isDark
+                ? Colors.white.withValues(alpha: 0.10)
+                : const Color(0xFF0F172A).withValues(alpha: 0.08))
+            : Colors.transparent,
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Align(
+          alignment: isHuman ? Alignment.centerRight : Alignment.centerLeft,
+          child: Container(
+            constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.84),
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.fromLTRB(13, 10, 13, 8),
+            decoration: BoxDecoration(
+              color: bubbleBg,
+              borderRadius: BorderRadius.only(
+                topLeft: const Radius.circular(16),
+                topRight: const Radius.circular(16),
+                bottomLeft: Radius.circular(isHuman ? 16 : 4),
+                bottomRight: Radius.circular(isHuman ? 4 : 16),
               ),
-              if (!isHuman && acc != null && acc.tags.isNotEmpty) ...[
-                const SizedBox(height: 5),
-                Wrap(
-                  spacing: 4,
-                  runSpacing: 3,
-                  children: acc.tags.take(3).map((t) {
-                    return Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: isDark ? const Color(0xFF1F1F1F) : const Color(0xFFF1F5F9),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
+              border: isSelected
+                  ? Border.all(color: const Color(0xFF22C55E), width: 1.5)
+                  : (isHuman
+                      ? null
+                      : Border.all(
+                          color: isDark ? const Color(0xFF262626) : const Color(0xFFE2E8F0),
+                        )),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
                       child: Text(
-                        '#$t',
+                        isHuman
+                            ? '${widget.client.ownerName}${widget.client.ownerRole.isNotEmpty ? ' • ${widget.client.ownerRole}' : ''}'
+                            : (acc?.displayName ?? 'Agen'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w600,
-                          color: isDark ? const Color(0xFFD4D4D4) : const Color(0xFF334155),
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: nameColor,
                         ),
                       ),
-                    );
-                  }).toList(),
+                    ),
+                    if (isLead) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF262010),
+                          borderRadius: BorderRadius.circular(99),
+                          border: Border.all(color: const Color(0xFF523E14)),
+                        ),
+                        child: const Text(
+                          'Ketua',
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFFF59E0B),
+                          ),
+                        ),
+                      ),
+                    ],
+                    if (!isHuman && m.hopIndex > 0) ...[
+                      const SizedBox(width: 6),
+                      Text(
+                        'estafet #${m.hopIndex}',
+                        style: const TextStyle(
+                          fontSize: 10,
+                          color: Color(0xFF8E8E93),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                    if (isBookmarked) ...[
+                      const SizedBox(width: 5),
+                      Icon(
+                        Icons.bookmark_rounded,
+                        size: 13,
+                        color: isHuman
+                            ? (isDark ? Colors.black : Colors.white)
+                            : const Color(0xFFF59E0B),
+                      ),
+                    ],
+                  ],
+                ),
+                if (!isHuman && acc != null && acc.tags.isNotEmpty) ...[
+                  const SizedBox(height: 5),
+                  Wrap(
+                    spacing: 4,
+                    runSpacing: 3,
+                    children: acc.tags.take(3).map((t) {
+                      return Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: isDark ? const Color(0xFF1F1F1F) : const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          '#$t',
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w600,
+                            color: isDark ? const Color(0xFFD4D4D4) : const Color(0xFF334155),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ],
+                const SizedBox(height: 6),
+                Text(
+                  m.content,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    height: 1.42,
+                    color: textColor,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    _formatTime(m.createdAt),
+                    style: TextStyle(fontSize: 10, color: timeColor),
+                  ),
                 ),
               ],
-              const SizedBox(height: 6),
-              SelectableText(
-                m.content,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  height: 1.42,
-                  color: textColor,
-                ),
-                onTap: () => _showMessageActions(m, acc),
-              ),
-              const SizedBox(height: 4),
-              Align(
-                alignment: Alignment.centerRight,
-                child: Text(
-                  _formatTime(m.createdAt),
-                  style: TextStyle(fontSize: 10, color: timeColor),
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),

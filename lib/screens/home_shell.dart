@@ -28,12 +28,95 @@ class _HomeShellState extends State<HomeShell> {
   String _accTagFilter = 'all';
   int _vaultSubTab = 0; // 0: Skill/SOP, 1: Drive, 2: Favorit
 
+  // Android native long-press multi-select state for rooms
+  final Set<String> _selectedRoomIds = {};
+  DateTime? _lastBackPress;
+
   final TextEditingController _searchCtrl = TextEditingController();
+
+  bool get _isSelectingRooms => _selectedRoomIds.isNotEmpty;
 
   @override
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  void _toggleRoomSelect(String roomId) {
+    widget.client.hapticSelect();
+    setState(() {
+      if (!_selectedRoomIds.remove(roomId)) {
+        _selectedRoomIds.add(roomId);
+      }
+    });
+  }
+
+  void _clearRoomSelection() {
+    if (_selectedRoomIds.isEmpty) return;
+    setState(() => _selectedRoomIds.clear());
+  }
+
+  Future<void> _batchTogglePin() async {
+    final c = widget.client;
+    c.hapticLight();
+    final selected = c.rooms.where((r) => _selectedRoomIds.contains(r.id)).toList();
+    for (final r in selected) {
+      await c.togglePinRoom(r);
+    }
+    _clearRoomSelection();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${selected.length} ruang diperbarui status pin-nya')),
+      );
+    }
+  }
+
+  void _batchMarkRead() {
+    final c = widget.client;
+    c.hapticLight();
+    final count = _selectedRoomIds.length;
+    for (final id in _selectedRoomIds) {
+      c.markRoomRead(id);
+    }
+    _clearRoomSelection();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('$count ruang ditandai sudah dibaca')),
+    );
+  }
+
+  Future<void> _batchDeleteRooms() async {
+    final count = _selectedRoomIds.length;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Theme.of(ctx).brightness == Brightness.dark
+            ? const Color(0xFF141414)
+            : Colors.white,
+        title: const Text('Hapus Ruang?', style: TextStyle(fontWeight: FontWeight.w800)),
+        content: Text('$count ruang yang dipilih beserta riwayatnya akan dihapus permanen.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFEF4444), foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final ids = _selectedRoomIds.toList();
+    _clearRoomSelection();
+    for (final id in ids) {
+      try {
+        await widget.client.deleteRoom(id);
+      } catch (_) {}
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$count ruang dihapus')),
+      );
+    }
   }
 
   void _showCreateRoomSheet() {
@@ -198,6 +281,26 @@ class _HomeShellState extends State<HomeShell> {
                 'Pindah jaringan (LAN / Tailscale / HTTPS) tanpa perlu logout.',
                 style: TextStyle(fontSize: 12.5),
               ),
+              if (widget.client.savedServerUrls.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: widget.client.savedServerUrls.map((u) {
+                    return ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      label: Text(
+                        u.replaceFirst(RegExp(r'^https?://'), ''),
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                      onPressed: () {
+                        widget.client.hapticSelect();
+                        urlCtrl.text = u;
+                      },
+                    );
+                  }).toList(),
+                ),
+              ],
               const SizedBox(height: 12),
               TextField(
                 controller: urlCtrl,
@@ -245,6 +348,30 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  Future<void> _confirmLogout() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Theme.of(ctx).brightness == Brightness.dark
+            ? const Color(0xFF141414)
+            : Colors.white,
+        title: const Text('Putuskan Koneksi?', style: TextStyle(fontWeight: FontWeight.w800)),
+        content: const Text('Token perangkat & cache lokal di HP ini akan dihapus.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFEF4444), foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Keluar'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await widget.client.logout();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
@@ -254,65 +381,91 @@ class _HomeShellState extends State<HomeShell> {
         final isDark = Theme.of(context).brightness == Brightness.dark;
         final totalUnread = c.unreadCounts.values.fold<int>(0, (a, b) => a + b);
 
-        return Scaffold(
-          body: SafeArea(
-            bottom: false,
-            child: Column(
-              children: [
-                if (!c.wsConnected)
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                    color: isDark ? const Color(0xFF262010) : const Color(0xFFFEF3C7),
-                    child: Row(
+        return PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) {
+            if (didPop) return;
+            if (_isSelectingRooms) {
+              _clearRoomSelection();
+              return;
+            }
+            if (_tab != 0) {
+              setState(() => _tab = 0);
+              return;
+            }
+            final now = DateTime.now();
+            if (_lastBackPress == null || now.difference(_lastBackPress!) > const Duration(seconds: 2)) {
+              _lastBackPress = now;
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Tekan kembali sekali lagi untuk keluar'),
+                  duration: Duration(seconds: 2),
+                ),
+              );
+              return;
+            }
+            SystemNavigator.pop();
+          },
+          child: Scaffold(
+            body: SafeArea(
+              bottom: false,
+              child: Column(
+                children: [
+                  if (!c.wsConnected)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                      color: isDark ? const Color(0xFF262010) : const Color(0xFFFEF3C7),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.wifi_off_rounded, size: 15, color: Color(0xFFF59E0B)),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              c.connectionPhase == ConnectionPhase.reconnecting
+                                  ? 'Menyambung ulang ke server...'
+                                  : 'Koneksi terputus',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFFF59E0B),
+                              ),
+                            ),
+                          ),
+                          GestureDetector(
+                            onTap: () {
+                              c.hapticLight();
+                              c.connectWs(resetBackoff: true);
+                              c.refreshAll();
+                            },
+                            child: const Text(
+                              'Sambung',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFFF59E0B),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  Expanded(
+                    child: IndexedStack(
+                      index: _tab,
                       children: [
-                        const Icon(Icons.wifi_off_rounded, size: 15, color: Color(0xFFF59E0B)),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            c.connectionPhase == ConnectionPhase.reconnecting
-                                ? 'Menyambung ulang ke server...'
-                                : 'Koneksi terputus',
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFFF59E0B),
-                            ),
-                          ),
-                        ),
-                        GestureDetector(
-                          onTap: () {
-                            HapticFeedback.lightImpact();
-                            c.connectWs(resetBackoff: true);
-                            c.refreshAll();
-                          },
-                          child: const Text(
-                            'Sambung',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w800,
-                              color: Color(0xFFF59E0B),
-                            ),
-                          ),
-                        ),
+                        _buildRoomsTab(context, isDark),
+                        _buildAccountsTab(context, isDark),
+                        _buildVaultTab(context, isDark),
+                        _buildSettingsTab(context, isDark),
                       ],
                     ),
                   ),
-                Expanded(
-                  child: IndexedStack(
-                    index: _tab,
-                    children: [
-                      _buildRoomsTab(context, isDark),
-                      _buildAccountsTab(context, isDark),
-                      _buildVaultTab(context, isDark),
-                      _buildSettingsTab(context, isDark),
-                    ],
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
+            bottomNavigationBar: _buildBottomNav(isDark, totalUnread),
           ),
-          bottomNavigationBar: _buildBottomNav(isDark, totalUnread),
         );
       },
     );
@@ -348,7 +501,8 @@ class _HomeShellState extends State<HomeShell> {
               return Expanded(
                 child: InkWell(
                   onTap: () {
-                    HapticFeedback.selectionClick();
+                    widget.client.hapticSelect();
+                    if (_isSelectingRooms) _clearRoomSelection();
                     setState(() => _tab = i);
                   },
                   child: Column(
@@ -450,59 +604,110 @@ class _HomeShellState extends State<HomeShell> {
 
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(18, 14, 18, 10),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'MUSEBOX',
-                      style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.4,
+        if (_isSelectingRooms)
+          Container(
+            padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+            decoration: BoxDecoration(
+              color: isDark ? const Color(0xFF141414) : const Color(0xFFF1F5F9),
+              border: Border(bottom: BorderSide(color: borderCol)),
+            ),
+            child: Row(
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.close_rounded),
+                  onPressed: _clearRoomSelection,
+                  tooltip: 'Batal',
+                ),
+                Text(
+                  '${_selectedRoomIds.length} dipilih',
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                ),
+                const Spacer(),
+                IconButton(
+                  icon: const Icon(Icons.select_all_rounded),
+                  tooltip: 'Pilih Semua',
+                  onPressed: () {
+                    setState(() {
+                      if (_selectedRoomIds.length == filtered.length) {
+                        _selectedRoomIds.clear();
+                      } else {
+                        _selectedRoomIds.addAll(filtered.map((r) => r.id));
+                      }
+                    });
+                  },
+                ),
+                IconButton(
+                  icon: const Icon(Icons.push_pin_outlined),
+                  tooltip: 'Pin / Lepas Pin',
+                  onPressed: _batchTogglePin,
+                ),
+                IconButton(
+                  icon: const Icon(Icons.mark_chat_read_outlined),
+                  tooltip: 'Tandai Dibaca',
+                  onPressed: _batchMarkRead,
+                ),
+                IconButton(
+                  icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFEF4444)),
+                  tooltip: 'Hapus Ruang',
+                  onPressed: _batchDeleteRooms,
+                ),
+              ],
+            ),
+          )
+        else
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'MUSEBOX',
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.4,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 2),
-                    Row(
-                      children: [
-                        Container(
-                          width: 7,
-                          height: 7,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: c.wsConnected
-                                ? const Color(0xFF22C55E)
-                                : const Color(0xFFF59E0B),
+                      const SizedBox(height: 2),
+                      Row(
+                        children: [
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: c.wsConnected
+                                  ? const Color(0xFF22C55E)
+                                  : const Color(0xFFF59E0B),
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          '${c.accounts.length} agen  •  ${c.activeAgentCount} berjalan',
-                          style: TextStyle(fontSize: 12, color: muted),
-                        ),
-                      ],
-                    ),
-                  ],
+                          const SizedBox(width: 6),
+                          Text(
+                            '${c.accounts.length} agen  •  ${c.activeAgentCount} berjalan',
+                            style: TextStyle(fontSize: 12, color: muted),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              FilledButton(
-                onPressed: _showCreateRoomSheet,
-                style: FilledButton.styleFrom(
-                  backgroundColor: isDark ? Colors.white : const Color(0xFF0F172A),
-                  foregroundColor: isDark ? Colors.black : Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 0),
-                  minimumSize: const Size(0, 34),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(99)),
+                FilledButton(
+                  onPressed: _showCreateRoomSheet,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: isDark ? Colors.white : const Color(0xFF0F172A),
+                    foregroundColor: isDark ? Colors.black : Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 0),
+                    minimumSize: const Size(0, 34),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(99)),
+                  ),
+                  child: const Text('+ Ruang', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
                 ),
-                child: const Text('+ Ruang', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 18),
           child: TextField(
@@ -547,7 +752,7 @@ class _HomeShellState extends State<HomeShell> {
               final sel = _roomFilter == key;
               return GestureDetector(
                 onTap: () {
-                  HapticFeedback.selectionClick();
+                  c.hapticSelect();
                   setState(() => _roomFilter = key);
                 },
                 child: Container(
@@ -590,6 +795,7 @@ class _HomeShellState extends State<HomeShell> {
                     separatorBuilder: (_, __) => const SizedBox(height: 8),
                     itemBuilder: (_, i) {
                       final r = filtered[i];
+                      final selected = _selectedRoomIds.contains(r.id);
                       final dmAcc = r.kind == 'dm'
                           ? c.accounts
                               .cast<AccountItem?>()
@@ -605,159 +811,215 @@ class _HomeShellState extends State<HomeShell> {
                               : '${r.memberIds.length} anggota • maks ${r.maxHops} hop');
 
                       return RepaintBoundary(
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(14),
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => ChatRoomScreen(client: c, room: r),
-                            ),
-                          ),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                        child: Dismissible(
+                          key: ValueKey('swipe_${r.id}'),
+                          direction: _isSelectingRooms
+                              ? DismissDirection.none
+                              : DismissDirection.horizontal,
+                          background: Container(
+                            alignment: Alignment.centerLeft,
+                            padding: const EdgeInsets.only(left: 20),
                             decoration: BoxDecoration(
-                              color: cardBg,
+                              color: const Color(0xFF262010),
                               borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                color: active
-                                    ? (isDark ? const Color(0xFF1F3D2B) : const Color(0xFF86EFAC))
-                                    : borderCol,
-                              ),
                             ),
-                            child: Row(
-                              children: [
-                                Stack(
-                                  clipBehavior: Clip.none,
-                                  children: [
-                                    Container(
-                                      width: 42,
-                                      height: 42,
-                                      decoration: BoxDecoration(
-                                        color: active
-                                            ? (isDark ? Colors.white : const Color(0xFF0F172A))
-                                            : (dmAcc != null
-                                                ? parseHexColor(dmAcc.color)
-                                                : (isDark
-                                                    ? const Color(0xFF1E1E1E)
-                                                    : const Color(0xFFF1F5F9))),
-                                        borderRadius: BorderRadius.circular(12),
-                                      ),
-                                      alignment: Alignment.center,
-                                      child: Text(
-                                        dmAcc != null
-                                            ? dmAcc.displayName
-                                                .substring(0, dmAcc.displayName.length >= 2 ? 2 : 1)
-                                                .toUpperCase()
-                                            : '#',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.w800,
-                                          fontSize: 14,
-                                          color: active
-                                              ? (isDark ? Colors.black : Colors.white)
-                                              : (dmAcc != null
-                                                  ? Colors.white
-                                                  : (isDark
-                                                      ? const Color(0xFFE5E5E5)
-                                                      : const Color(0xFF334155))),
-                                        ),
-                                      ),
-                                    ),
-                                    if (active)
-                                      Positioned(
-                                        right: -2,
-                                        top: -2,
-                                        child: Container(
-                                          width: 10,
-                                          height: 10,
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFF22C55E),
-                                            shape: BoxShape.circle,
-                                            border: Border.all(color: cardBg, width: 2),
-                                          ),
-                                        ),
-                                      ),
-                                  ],
+                            child: const Icon(Icons.push_pin_rounded, color: Color(0xFFF59E0B)),
+                          ),
+                          secondaryBackground: Container(
+                            alignment: Alignment.centerRight,
+                            padding: const EdgeInsets.only(right: 20),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF0C1610),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: const Icon(Icons.mark_chat_read_rounded, color: Color(0xFF22C55E)),
+                          ),
+                          confirmDismiss: (dir) async {
+                            c.hapticLight();
+                            if (dir == DismissDirection.startToEnd) {
+                              await c.togglePinRoom(r);
+                            } else {
+                              c.markRoomRead(r.id);
+                            }
+                            return false;
+                          },
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(14),
+                            onLongPress: () {
+                              c.hapticMedium();
+                              _toggleRoomSelect(r.id);
+                            },
+                            onTap: () {
+                              if (_isSelectingRooms) {
+                                _toggleRoomSelect(r.id);
+                                return;
+                              }
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => ChatRoomScreen(client: c, room: r),
                                 ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                              );
+                            },
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 140),
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                              decoration: BoxDecoration(
+                                color: selected
+                                    ? (isDark ? const Color(0xFF1F1F1F) : const Color(0xFFE2E8F0))
+                                    : cardBg,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: selected
+                                      ? (isDark ? Colors.white : const Color(0xFF0F172A))
+                                      : (active
+                                          ? (isDark ? const Color(0xFF1F3D2B) : const Color(0xFF86EFAC))
+                                          : borderCol),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Stack(
+                                    clipBehavior: Clip.none,
                                     children: [
-                                      Row(
-                                        children: [
-                                          if (r.isPinned)
-                                            const Padding(
-                                              padding: EdgeInsets.only(right: 4),
-                                              child: Icon(
-                                                Icons.push_pin_rounded,
-                                                size: 13,
-                                                color: Color(0xFFF59E0B),
+                                      Container(
+                                        width: 42,
+                                        height: 42,
+                                        decoration: BoxDecoration(
+                                          color: selected
+                                              ? (isDark ? Colors.white : const Color(0xFF0F172A))
+                                              : (active
+                                                  ? (isDark ? Colors.white : const Color(0xFF0F172A))
+                                                  : (dmAcc != null
+                                                      ? parseHexColor(dmAcc.color)
+                                                      : (isDark
+                                                          ? const Color(0xFF1E1E1E)
+                                                          : const Color(0xFFF1F5F9)))),
+                                          borderRadius: BorderRadius.circular(12),
+                                        ),
+                                        alignment: Alignment.center,
+                                        child: selected
+                                            ? Icon(
+                                                Icons.check_rounded,
+                                                size: 22,
+                                                color: isDark ? Colors.black : Colors.white,
+                                              )
+                                            : Text(
+                                                dmAcc != null
+                                                    ? dmAcc.displayName
+                                                        .substring(0, dmAcc.displayName.length >= 2 ? 2 : 1)
+                                                        .toUpperCase()
+                                                    : '#',
+                                                style: TextStyle(
+                                                  fontWeight: FontWeight.w800,
+                                                  fontSize: 14,
+                                                  color: active
+                                                      ? (isDark ? Colors.black : Colors.white)
+                                                      : (dmAcc != null
+                                                          ? Colors.white
+                                                          : (isDark
+                                                              ? const Color(0xFFE5E5E5)
+                                                              : const Color(0xFF334155))),
+                                                ),
                                               ),
-                                            ),
-                                          Flexible(
-                                            child: Text(
-                                              r.title,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                fontSize: 14.5,
-                                                fontWeight: FontWeight.w700,
-                                              ),
+                                      ),
+                                      if (active && !selected)
+                                        Positioned(
+                                          right: -2,
+                                          top: -2,
+                                          child: Container(
+                                            width: 10,
+                                            height: 10,
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFF22C55E),
+                                              shape: BoxShape.circle,
+                                              border: Border.all(color: cardBg, width: 2),
                                             ),
                                           ),
-                                          if (r.folder.trim().isNotEmpty) ...[
-                                            const SizedBox(width: 6),
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(
-                                                horizontal: 7,
-                                                vertical: 2,
-                                              ),
-                                              decoration: BoxDecoration(
-                                                color: isDark
-                                                    ? const Color(0xFF1E1E1E)
-                                                    : const Color(0xFFF1F5F9),
-                                                borderRadius: BorderRadius.circular(6),
-                                              ),
-                                              child: Text(
-                                                r.folder.trim(),
-                                                style: TextStyle(fontSize: 10, color: muted),
-                                              ),
-                                            ),
-                                          ],
-                                        ],
-                                      ),
-                                      const SizedBox(height: 3),
-                                      Text(
-                                        subText,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: active ? const Color(0xFF22C55E) : muted,
-                                          fontWeight: active ? FontWeight.w600 : FontWeight.normal,
                                         ),
-                                      ),
                                     ],
                                   ),
-                                ),
-                                if (unread > 0) ...[
-                                  const SizedBox(width: 8),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                    decoration: BoxDecoration(
-                                      color: isDark ? Colors.white : const Color(0xFF0F172A),
-                                      borderRadius: BorderRadius.circular(99),
-                                    ),
-                                    child: Text(
-                                      '$unread',
-                                      style: TextStyle(
-                                        color: isDark ? Colors.black : Colors.white,
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w800,
-                                      ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            if (r.isPinned)
+                                              const Padding(
+                                                padding: EdgeInsets.only(right: 4),
+                                                child: Icon(
+                                                  Icons.push_pin_rounded,
+                                                  size: 13,
+                                                  color: Color(0xFFF59E0B),
+                                                ),
+                                              ),
+                                            Flexible(
+                                              child: Text(
+                                                r.title,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 14.5,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ),
+                                            if (r.folder.trim().isNotEmpty) ...[
+                                              const SizedBox(width: 6),
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(
+                                                  horizontal: 7,
+                                                  vertical: 2,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: isDark
+                                                      ? const Color(0xFF1E1E1E)
+                                                      : const Color(0xFFF1F5F9),
+                                                  borderRadius: BorderRadius.circular(6),
+                                                ),
+                                                child: Text(
+                                                  r.folder.trim(),
+                                                  style: TextStyle(fontSize: 10, color: muted),
+                                                ),
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          subText,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: active ? const Color(0xFF22C55E) : muted,
+                                            fontWeight: active ? FontWeight.w600 : FontWeight.normal,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
+                                  if (unread > 0 && !selected) ...[
+                                    const SizedBox(width: 8),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                      decoration: BoxDecoration(
+                                        color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                        borderRadius: BorderRadius.circular(99),
+                                      ),
+                                      child: Text(
+                                        '$unread',
+                                        style: TextStyle(
+                                          color: isDark ? Colors.black : Colors.white,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ],
-                              ],
+                              ),
                             ),
                           ),
                         ),
@@ -1032,7 +1294,7 @@ class _HomeShellState extends State<HomeShell> {
                             ),
                             GestureDetector(
                               onTap: () async {
-                                HapticFeedback.lightImpact();
+                                c.hapticLight();
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(content: Text('Mengecek kuota @${a.slug}...')),
                                 );
@@ -1245,7 +1507,7 @@ class _HomeShellState extends State<HomeShell> {
                                     if (m.driveWebUrl != null)
                                       FilledButton(
                                         onPressed: () {
-                                          HapticFeedback.lightImpact();
+                                          c.hapticLight();
                                           Clipboard.setData(ClipboardData(text: m.driveWebUrl!));
                                           ScaffoldMessenger.of(context).showSnackBar(
                                             const SnackBar(content: Text('Link Google Drive disalin')),
@@ -1333,7 +1595,7 @@ class _HomeShellState extends State<HomeShell> {
         ),
         const SizedBox(height: 2),
         Text(
-          'Koneksi Server, Tampilan AMOLED & Sesi Perangkat',
+          'Koneksi Server, Tampilan AMOLED, Cache & Pembaruan',
           style: TextStyle(fontSize: 12, color: muted),
         ),
         const SizedBox(height: 18),
@@ -1368,9 +1630,10 @@ class _HomeShellState extends State<HomeShell> {
               Divider(height: 1, color: borderCol, indent: 16, endIndent: 16),
               ListTile(
                 title: const Text('Konektor Google Drive', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
-                subtitle: Text('Cek status sinkronisasi rclone', style: TextStyle(fontSize: 11.5, color: muted)),
+                subtitle: Text('Tes sinkronisasi rclone server', style: TextStyle(fontSize: 11.5, color: muted)),
                 trailing: OutlinedButton(
                   onPressed: () async {
+                    c.hapticLight();
                     try {
                       final msg = await c.testGdriveConnector();
                       if (context.mounted) {
@@ -1409,15 +1672,119 @@ class _HomeShellState extends State<HomeShell> {
                 title: const Text('Tema AMOLED Hitam Pekat', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
                 subtitle: Text('True OLED #000000 hemat baterai', style: TextStyle(fontSize: 11.5, color: muted)),
                 value: c.isDark,
-                onChanged: (_) => c.toggleTheme(),
+                onChanged: (_) {
+                  c.hapticSelect();
+                  c.toggleTheme();
+                },
+              ),
+              Divider(height: 1, color: borderCol, indent: 16, endIndent: 16),
+              SwitchListTile(
+                title: const Text('Delta-Sync Otomatis', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+                subtitle: Text('Sinkron pesan tertinggal saat buka layar', style: TextStyle(fontSize: 11.5, color: muted)),
+                value: c.autoDeltaSync,
+                onChanged: (_) {
+                  c.hapticSelect();
+                  c.toggleAutoDeltaSync();
+                },
+              ),
+              Divider(height: 1, color: borderCol, indent: 16, endIndent: 16),
+              SwitchListTile(
+                title: const Text('Haptic Feedback Android', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+                subtitle: Text('Getaran mikro saat kirim, hold & swipe', style: TextStyle(fontSize: 11.5, color: muted)),
+                value: c.hapticEnabled,
+                onChanged: (_) {
+                  c.toggleHaptic();
+                },
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        _SectionCap('SHARED VAULT & PEMELIHARAAN', muted),
+        const SizedBox(height: 8),
+        Container(
+          decoration: BoxDecoration(
+            color: cardBg,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: borderCol),
+          ),
+          child: Column(
+            children: [
+              ListTile(
+                title: const Text('Skill, SOP & Memori Agen', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+                trailing: Text('${c.vaultItems.length} item ›', style: TextStyle(fontSize: 12, color: muted)),
+                onTap: () => setState(() {
+                  _tab = 2;
+                  _vaultSubTab = 0;
+                }),
               ),
               Divider(height: 1, color: borderCol, indent: 16, endIndent: 16),
               ListTile(
-                title: const Text('Refresh Rate Layar', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
-                subtitle: Text('High Refresh Rate 120fps aktif otomatis', style: TextStyle(fontSize: 11.5, color: muted)),
-                trailing: const Text(
-                  '120Hz',
-                  style: TextStyle(color: Color(0xFF22C55E), fontWeight: FontWeight.w800, fontSize: 12),
+                title: const Text('Galeri Media Google Drive', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+                trailing: Text('${c.mediaAssets.length} file ›', style: TextStyle(fontSize: 12, color: muted)),
+                onTap: () => setState(() {
+                  _tab = 2;
+                  _vaultSubTab = 1;
+                }),
+              ),
+              Divider(height: 1, color: borderCol, indent: 16, endIndent: 16),
+              ListTile(
+                title: const Text('Bersihkan Cache Lokal', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+                subtitle: Text('Muat ulang ruang, akun & draft dari server', style: TextStyle(fontSize: 11.5, color: muted)),
+                trailing: OutlinedButton(
+                  onPressed: () async {
+                    c.hapticLight();
+                    await c.clearLocalCache();
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Cache lokal dibersihkan & data diperbarui')),
+                      );
+                    }
+                  },
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    minimumSize: const Size(0, 28),
+                    side: BorderSide(color: borderCol),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  child: const Text('Bersihkan', style: TextStyle(fontSize: 11.5)),
+                ),
+              ),
+              Divider(height: 1, color: borderCol, indent: 16, endIndent: 16),
+              ListTile(
+                title: const Text('Periksa Pembaruan APK', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+                subtitle: Text('Versi saat ini: v${MuseBoxClient.appVersion}', style: TextStyle(fontSize: 11.5, color: muted)),
+                trailing: OutlinedButton(
+                  onPressed: () async {
+                    c.hapticLight();
+                    try {
+                      final info = await c.checkLatestRelease();
+                      if (!context.mounted) return;
+                      if (info.hasUpdate) {
+                        Clipboard.setData(ClipboardData(text: info.htmlUrl));
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Tersedia ${info.latestTag}! Link GitHub Release disalin ke clipboard.'),
+                          ),
+                        );
+                      } else {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Sudah versi terbaru (${info.latestTag})')),
+                        );
+                      }
+                    } catch (e) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+                      }
+                    }
+                  },
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    minimumSize: const Size(0, 28),
+                    side: BorderSide(color: borderCol),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  child: const Text('Periksa', style: TextStyle(fontSize: 11.5)),
                 ),
               ),
             ],
@@ -1448,10 +1815,16 @@ class _HomeShellState extends State<HomeShell> {
                     fontSize: 13.5,
                   ),
                 ),
-                onTap: c.logout,
+                onTap: _confirmLogout,
               ),
             ],
           ),
+        ),
+        const SizedBox(height: 20),
+        Text(
+          'MuseBox v${MuseBoxClient.appVersion} • 120Hz Native • pratamax00/musebox-mobile',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 11, color: muted),
         ),
       ],
     );

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:web_socket_channel/io.dart';
@@ -9,9 +10,15 @@ import 'models.dart';
 enum ConnectionPhase { connected, reconnecting, offline }
 
 class MuseBoxClient extends ChangeNotifier {
+  static const String appVersion = '1.3.0';
+
   String baseUrl = '';
   String apiToken = '';
   bool isDark = true; // True AMOLED OLED Monochrome default
+  bool autoDeltaSync = true;
+  bool hapticEnabled = true;
+  List<String> savedServerUrls = [];
+
   ConnectionPhase connectionPhase = ConnectionPhase.offline;
   int? lastLatencyMs;
 
@@ -53,11 +60,29 @@ class MuseBoxClient extends ChangeNotifier {
     return count;
   }
 
+  void hapticSelect() {
+    if (hapticEnabled) HapticFeedback.selectionClick();
+  }
+
+  void hapticLight() {
+    if (hapticEnabled) HapticFeedback.lightImpact();
+  }
+
+  void hapticMedium() {
+    if (hapticEnabled) HapticFeedback.mediumImpact();
+  }
+
   Future<void> loadSavedConfig() async {
     final prefs = await SharedPreferences.getInstance();
     baseUrl = prefs.getString('mbx_url') ?? '';
     apiToken = prefs.getString('mbx_token') ?? '';
     isDark = prefs.getBool('mbx_dark') ?? true;
+    autoDeltaSync = prefs.getBool('mbx_delta_sync') ?? true;
+    hapticEnabled = prefs.getBool('mbx_haptic') ?? true;
+    savedServerUrls = prefs.getStringList('mbx_saved_urls') ?? [];
+    if (baseUrl.isNotEmpty && !savedServerUrls.contains(baseUrl)) {
+      savedServerUrls = [baseUrl, ...savedServerUrls];
+    }
 
     // Instant 0ms cold-start cache restore
     final cachedRooms = prefs.getString('mbx_cache_rooms');
@@ -88,6 +113,14 @@ class MuseBoxClient extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> _rememberServerUrl(String url) async {
+    final clean = _cleanBase(url);
+    if (clean.isEmpty) return;
+    savedServerUrls = [clean, ...savedServerUrls.where((u) => u != clean)].take(5).toList();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList('mbx_saved_urls', savedServerUrls);
+  }
+
   void setRoomDraft(String roomId, String text) {
     if (text.isEmpty) {
       roomDrafts.remove(roomId);
@@ -110,6 +143,54 @@ class MuseBoxClient extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> toggleAutoDeltaSync() async {
+    autoDeltaSync = !autoDeltaSync;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('mbx_delta_sync', autoDeltaSync);
+    notifyListeners();
+  }
+
+  Future<void> toggleHaptic() async {
+    hapticEnabled = !hapticEnabled;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('mbx_haptic', hapticEnabled);
+    notifyListeners();
+  }
+
+  Future<void> clearLocalCache() async {
+    roomDrafts.clear();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('mbx_cache_rooms');
+    await prefs.remove('mbx_cache_accounts');
+    await prefs.remove('mbx_drafts');
+    await refreshAll();
+  }
+
+  Future<({String latestTag, String htmlUrl, bool hasUpdate})> checkLatestRelease() async {
+    final res = await http
+        .get(
+          Uri.parse('https://api.github.com/repos/pratamax00/musebox-mobile/releases/latest'),
+          headers: {'Accept': 'application/vnd.github+json'},
+        )
+        .timeout(const Duration(seconds: 10));
+    if (res.statusCode == 404) {
+      return (
+        latestTag: 'v$appVersion',
+        htmlUrl: 'https://github.com/pratamax00/musebox-mobile/releases',
+        hasUpdate: false,
+      );
+    }
+    if (res.statusCode != 200) {
+      throw Exception('Gagal memeriksa pembaruan (HTTP ${res.statusCode})');
+    }
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    final tag = data['tag_name']?.toString() ?? 'v$appVersion';
+    final url = data['html_url']?.toString() ??
+        'https://github.com/pratamax00/musebox-mobile/releases';
+    final normalized = tag.replaceFirst(RegExp(r'^v'), '');
+    return (latestTag: tag, htmlUrl: url, hasUpdate: normalized != appVersion);
+  }
+
   Future<void> updateServerUrl(String newUrl) async {
     final clean = _cleanBase(newUrl);
     if (clean.isEmpty) throw Exception('URL server tidak boleh kosong');
@@ -128,6 +209,7 @@ class MuseBoxClient extends ChangeNotifier {
     baseUrl = clean;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('mbx_url', baseUrl);
+    await _rememberServerUrl(baseUrl);
     await refreshAll();
     connectWs(resetBackoff: true);
   }
@@ -162,6 +244,7 @@ class MuseBoxClient extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('mbx_url', baseUrl);
     await prefs.setString('mbx_token', apiToken);
+    await _rememberServerUrl(baseUrl);
     await refreshAll();
     connectWs(resetBackoff: true);
   }
@@ -379,6 +462,14 @@ class MuseBoxClient extends ChangeNotifier {
     await refreshAll();
   }
 
+  Future<void> deleteRoom(String roomId) async {
+    await request('DELETE', '/rooms/$roomId');
+    rooms.removeWhere((r) => r.id == roomId);
+    unreadCounts.remove(roomId);
+    roomActivities.remove(roomId);
+    notifyListeners();
+  }
+
   Future<void> refreshAccountQuota(String accountId) async {
     await request('POST', '/accounts/$accountId/refresh-quota');
     await refreshAll();
@@ -522,7 +613,7 @@ class MuseBoxClient extends ChangeNotifier {
     notifyListeners();
     _reconnectTimer?.cancel();
     if (!isConfigured) return;
-    final delays = [1, 2, 4, 8, 15];
+    const delays = [1, 2, 4, 8, 15];
     final sec = delays[_reconnectAttempt.clamp(0, delays.length - 1)];
     _reconnectAttempt++;
     _reconnectTimer = Timer(Duration(seconds: sec), connectWs);
