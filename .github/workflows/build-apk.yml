@@ -320,7 +320,7 @@ jobs:
                                       channel.invokeMethod("onProgress", 1.0)
                                       val uri = FileProvider.getUriForFile(
                                           this@MainActivity,
-                                          "${{packageName}}.fileprovider",
+                                          packageName + ".fileprovider",
                                           apkFile
                                       )
                                       val intent = Intent(Intent.ACTION_VIEW).apply {{
