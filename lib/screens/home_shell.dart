@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../api_client.dart';
 import '../models.dart';
 import 'chat_room_screen.dart';
@@ -27,9 +28,14 @@ class _HomeShellState extends State<HomeShell> {
   String _roomQuery = '';
   String _accTagFilter = 'all';
   int _vaultSubTab = 0; // 0: Skill/SOP, 1: Drive, 2: Favorit
+  String _vaultCatFilter = 'all';
 
-  // Android native long-press multi-select state for rooms
   final Set<String> _selectedRoomIds = {};
+  final Set<String> _checkingQuotaIds = {};
+  bool _testingDrive = false;
+  bool _checkingUpdate = false;
+  bool _clearingCache = false;
+  String? _driveLastStatus;
   DateTime? _lastBackPress;
 
   final TextEditingController _searchCtrl = TextEditingController();
@@ -40,6 +46,18 @@ class _HomeShellState extends State<HomeShell> {
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _openExternalUrl(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null) return;
+    final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!launched && mounted) {
+      Clipboard.setData(ClipboardData(text: url));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Link disalin ke clipboard')),
+      );
+    }
   }
 
   void _toggleRoomSelect(String roomId) {
@@ -90,7 +108,7 @@ class _HomeShellState extends State<HomeShell> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: Theme.of(ctx).brightness == Brightness.dark
-            ? const Color(0xFF141414)
+            ? const Color(0xFF141418)
             : Colors.white,
         title: const Text('Hapus Ruang?', style: TextStyle(fontWeight: FontWeight.w800)),
         content: Text('$count ruang yang dipilih beserta riwayatnya akan dihapus permanen.'),
@@ -131,12 +149,11 @@ class _HomeShellState extends State<HomeShell> {
       isScrollControlled: true,
       showDragHandle: true,
       backgroundColor: Theme.of(context).brightness == Brightness.dark
-          ? const Color(0xFF141414)
+          ? const Color(0xFF121215)
           : Colors.white,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) {
           final isDark = Theme.of(ctx).brightness == Brightness.dark;
-          final borderCol = isDark ? const Color(0xFF262626) : const Color(0xFFE2E8F0);
           return Padding(
             padding: EdgeInsets.fromLTRB(
               18,
@@ -240,13 +257,10 @@ class _HomeShellState extends State<HomeShell> {
                             }
                           },
                     style: FilledButton.styleFrom(
-                      backgroundColor: isDark ? Colors.white : const Color(0xFF0F172A),
-                      foregroundColor: isDark ? Colors.black : Colors.white,
+                      backgroundColor: isDark ? const Color(0xFFD4D4D8) : const Color(0xFF18181B),
+                      foregroundColor: isDark ? const Color(0xFF09090B) : Colors.white,
                       minimumSize: const Size.fromHeight(46),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        side: BorderSide(color: borderCol),
-                      ),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
                     child: Text(
                       creating ? 'Membuat...' : 'Buat & Buka Ruang',
@@ -262,6 +276,306 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  void _showCreateVaultSheet() {
+    final titleCtrl = TextEditingController();
+    final contentCtrl = TextEditingController();
+    final tagsCtrl = TextEditingController();
+    String category = 'skill';
+    bool saving = false;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: Theme.of(context).brightness == Brightness.dark
+          ? const Color(0xFF121215)
+          : Colors.white,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final isDark = Theme.of(ctx).brightness == Brightness.dark;
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              18,
+              4,
+              18,
+              MediaQuery.of(ctx).viewInsets.bottom + 20,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Tambah Shared Vault',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 6,
+                    children: ['skill', 'memory', 'sop', 'context'].map((cat) {
+                      return ChoiceChip(
+                        label: Text(cat.toUpperCase(), style: const TextStyle(fontSize: 11)),
+                        selected: category == cat,
+                        onSelected: (_) => setModalState(() => category = cat),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: titleCtrl,
+                    decoration: InputDecoration(
+                      labelText: 'Judul',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: tagsCtrl,
+                    decoration: InputDecoration(
+                      labelText: 'Target Tag (opsional, pisah koma)',
+                      hintText: 'video, copy, coding',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: contentCtrl,
+                    minLines: 3,
+                    maxLines: 6,
+                    decoration: InputDecoration(
+                      labelText: 'Isi Skill / SOP / Memori',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  FilledButton(
+                    onPressed: saving
+                        ? null
+                        : () async {
+                            if (titleCtrl.text.trim().isEmpty || contentCtrl.text.trim().isEmpty) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('Judul dan isi wajib diisi')),
+                              );
+                              return;
+                            }
+                            setModalState(() => saving = true);
+                            try {
+                              final tags = tagsCtrl.text
+                                  .split(',')
+                                  .map((e) => e.trim().replaceFirst('#', ''))
+                                  .where((e) => e.isNotEmpty)
+                                  .toList();
+                              await widget.client.createVaultItem(
+                                title: titleCtrl.text,
+                                category: category,
+                                content: contentCtrl.text,
+                                targetTags: tags,
+                              );
+                              if (ctx.mounted) Navigator.pop(ctx);
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('Item Shared Vault berhasil disimpan')),
+                                );
+                              }
+                            } catch (e) {
+                              setModalState(() => saving = false);
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('Gagal menyimpan: $e')),
+                                );
+                              }
+                            }
+                          },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: isDark ? const Color(0xFFD4D4D8) : const Color(0xFF18181B),
+                      foregroundColor: isDark ? const Color(0xFF09090B) : Colors.white,
+                      minimumSize: const Size.fromHeight(46),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    child: Text(
+                      saving ? 'Menyimpan...' : 'Simpan ke Shared Vault',
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  void _showVaultDetailSheet(VaultItem v) {
+    final isSecret = v.category == 'secret';
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: Theme.of(context).brightness == Brightness.dark
+          ? const Color(0xFF121215)
+          : Colors.white,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 4, 18, 22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      v.title,
+                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                  Chip(
+                    label: Text(v.category.toUpperCase(), style: const TextStyle(fontSize: 10)),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ],
+              ),
+              if (v.targetTags.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 5,
+                  children: v.targetTags
+                      .map((t) => Text('#$t', style: const TextStyle(fontSize: 11.5, color: Color(0xFF22C55E))))
+                      .toList(),
+                ),
+              ],
+              const SizedBox(height: 12),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.45),
+                child: SingleChildScrollView(
+                  child: SelectableText(
+                    isSecret
+                        ? 'Item ini terenkripsi AES-256-GCM di server MuseBox. Hanya metadata aman yang ditampilkan di perangkat mobile.'
+                        : v.content,
+                    style: const TextStyle(fontSize: 13.5, height: 1.48),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  if (!isSecret)
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          Clipboard.setData(ClipboardData(text: v.content));
+                          Navigator.pop(ctx);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Isi disalin ke clipboard')),
+                          );
+                        },
+                        icon: const Icon(Icons.copy_rounded, size: 16),
+                        label: const Text('Salin Isi'),
+                      ),
+                    ),
+                  if (!isSecret) const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFFEF4444),
+                        side: const BorderSide(color: Color(0xFF4C1D1D)),
+                      ),
+                      onPressed: () async {
+                        Navigator.pop(ctx);
+                        try {
+                          await widget.client.deleteVaultItem(v.id);
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Item Vault dihapus')),
+                            );
+                          }
+                        } catch (e) {
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+                          }
+                        }
+                      },
+                      icon: const Icon(Icons.delete_outline_rounded, size: 16),
+                      label: const Text('Hapus'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showEditProfileDialog() {
+    final nameCtrl = TextEditingController(text: widget.client.ownerName);
+    final roleCtrl = TextEditingController(text: widget.client.ownerRole);
+    bool saving = false;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          backgroundColor: Theme.of(ctx).brightness == Brightness.dark
+              ? const Color(0xFF141418)
+              : Colors.white,
+          title: const Text('Edit Profil Owner', style: TextStyle(fontWeight: FontWeight.w800)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameCtrl,
+                decoration: InputDecoration(
+                  labelText: 'Nama Tampilan',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: roleCtrl,
+                decoration: InputDecoration(
+                  labelText: 'Label Peran (misal: Bos)',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                  isDense: true,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: saving ? null : () => Navigator.pop(ctx), child: const Text('Batal')),
+            FilledButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      setDlgState(() => saving = true);
+                      try {
+                        await widget.client.updateProfile(nameCtrl.text, roleCtrl.text);
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Profil Owner diperbarui')),
+                          );
+                        }
+                      } catch (e) {
+                        setDlgState(() => saving = false);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+                        }
+                      }
+                    },
+              child: Text(saving ? 'Menyimpan...' : 'Simpan'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _showSwitchServerDialog() {
     final urlCtrl = TextEditingController(text: widget.client.baseUrl);
     bool saving = false;
@@ -270,7 +584,7 @@ class _HomeShellState extends State<HomeShell> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlgState) => AlertDialog(
           backgroundColor: Theme.of(ctx).brightness == Brightness.dark
-              ? const Color(0xFF141414)
+              ? const Color(0xFF141418)
               : Colors.white,
           title: const Text('Ganti URL Server', style: TextStyle(fontWeight: FontWeight.w800)),
           content: Column(
@@ -353,7 +667,7 @@ class _HomeShellState extends State<HomeShell> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: Theme.of(ctx).brightness == Brightness.dark
-            ? const Color(0xFF141414)
+            ? const Color(0xFF141418)
             : Colors.white,
         title: const Text('Putuskan Koneksi?', style: TextStyle(fontWeight: FontWeight.w800)),
         content: const Text('Token perangkat & cache lokal di HP ini akan dihapus.'),
@@ -372,6 +686,16 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
+  String _formatRoomTime(DateTime? dt) {
+    if (dt == null) return '';
+    final now = DateTime.now();
+    final local = dt.toLocal();
+    if (local.year == now.year && local.month == now.month && local.day == now.day) {
+      return '${local.hour.toString().padLeft(2, '0')}.${local.minute.toString().padLeft(2, '0')}';
+    }
+    return '${local.day.toString().padLeft(2, '0')}/${local.month.toString().padLeft(2, '0')}';
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
@@ -380,6 +704,8 @@ class _HomeShellState extends State<HomeShell> {
         final c = widget.client;
         final isDark = Theme.of(context).brightness == Brightness.dark;
         final totalUnread = c.unreadCounts.values.fold<int>(0, (a, b) => a + b);
+        final upd = c.availableUpdate;
+        final showUpdateBanner = upd != null && upd.hasUpdate && !c.updateBannerDismissed;
 
         return PopScope(
           canPop: false,
@@ -411,6 +737,12 @@ class _HomeShellState extends State<HomeShell> {
               bottom: false,
               child: Column(
                 children: [
+                  if (c.isRefreshing)
+                    const LinearProgressIndicator(
+                      minHeight: 2,
+                      backgroundColor: Colors.transparent,
+                      color: Color(0xFF22C55E),
+                    ),
                   if (!c.wsConnected)
                     Container(
                       width: double.infinity,
@@ -450,6 +782,65 @@ class _HomeShellState extends State<HomeShell> {
                         ],
                       ),
                     ),
+                  if (showUpdateBanner)
+                    Container(
+                      margin: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: isDark ? const Color(0xFF102016) : const Color(0xFFECFDF5),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: isDark ? const Color(0xFF1F4D2E) : const Color(0xFF86EFAC),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.system_update_rounded, size: 20, color: Color(0xFF22C55E)),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Update MuseBox ${upd.latestTag} tersedia',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: isDark ? const Color(0xFFE4E4E7) : const Color(0xFF065F46),
+                                  ),
+                                ),
+                                Text(
+                                  'Ketuk Download untuk pasang langsung (nimpa).',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: isDark ? const Color(0xFF86EFAC) : const Color(0xFF047857),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          FilledButton(
+                            onPressed: () {
+                              c.hapticLight();
+                              _openExternalUrl(upd.apkDownloadUrl ?? upd.htmlUrl);
+                            },
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF22C55E),
+                              foregroundColor: const Color(0xFF052E16),
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              minimumSize: const Size(0, 30),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            ),
+                            child: const Text('Download', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.close_rounded, size: 16),
+                            visualDensity: VisualDensity.compact,
+                            onPressed: c.dismissUpdateBanner,
+                          ),
+                        ],
+                      ),
+                    ),
                   Expanded(
                     child: IndexedStack(
                       index: _tab,
@@ -472,8 +863,8 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Widget _buildBottomNav(bool isDark, int totalUnread) {
-    final bg = isDark ? const Color(0xFF0A0A0A) : Colors.white;
-    final topBorder = isDark ? const Color(0xFF1F1F1F) : const Color(0xFFE2E8F0);
+    final bg = isDark ? const Color(0xFF0A0A0C) : Colors.white;
+    final topBorder = isDark ? const Color(0xFF1F1F24) : const Color(0xFFE2E8F0);
     final items = [
       (icon: Icons.chat_bubble_outline_rounded, activeIcon: Icons.chat_bubble_rounded, label: 'Chat', badge: totalUnread),
       (icon: Icons.people_outline_rounded, activeIcon: Icons.people_rounded, label: 'Akun', badge: 0),
@@ -494,9 +885,9 @@ class _HomeShellState extends State<HomeShell> {
             children: List.generate(items.length, (i) {
               final item = items[i];
               final selected = _tab == i;
-              final activeCol = isDark ? Colors.white : const Color(0xFF0F172A);
-              final idleCol = isDark ? const Color(0xFF737373) : const Color(0xFF64748B);
-              final pillBg = isDark ? const Color(0xFF1F1F1F) : const Color(0xFFF1F5F9);
+              final activeCol = isDark ? const Color(0xFFE4E4E7) : const Color(0xFF0F172A);
+              final idleCol = isDark ? const Color(0xFF71717A) : const Color(0xFF64748B);
+              final pillBg = isDark ? const Color(0xFF222228) : const Color(0xFFF1F5F9);
 
               return Expanded(
                 child: InkWell(
@@ -563,8 +954,8 @@ class _HomeShellState extends State<HomeShell> {
 
   Widget _buildRoomsTab(BuildContext context, bool isDark) {
     final c = widget.client;
-    final cardBg = isDark ? const Color(0xFF141414) : Colors.white;
-    final borderCol = isDark ? const Color(0xFF222222) : const Color(0xFFE2E8F0);
+    final cardBg = isDark ? const Color(0xFF121215) : Colors.white;
+    final borderCol = isDark ? const Color(0xFF232329) : const Color(0xFFE2E8F0);
     final muted = isDark ? const Color(0xFF8E8E93) : const Color(0xFF64748B);
 
     final folders = c.rooms
@@ -608,7 +999,7 @@ class _HomeShellState extends State<HomeShell> {
           Container(
             padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
             decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF141414) : const Color(0xFFF1F5F9),
+              color: isDark ? const Color(0xFF18181B) : const Color(0xFFF1F5F9),
               border: Border(bottom: BorderSide(color: borderCol)),
             ),
             child: Row(
@@ -656,7 +1047,7 @@ class _HomeShellState extends State<HomeShell> {
           )
         else
           Padding(
-            padding: const EdgeInsets.fromLTRB(18, 14, 18, 10),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
             child: Row(
               children: [
                 Expanded(
@@ -664,12 +1055,8 @@ class _HomeShellState extends State<HomeShell> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text(
-                        'MUSEBOX',
-                        style: TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.4,
-                        ),
+                        'MuseBox',
+                        style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
                       ),
                       const SizedBox(height: 2),
                       Row(
@@ -686,7 +1073,7 @@ class _HomeShellState extends State<HomeShell> {
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            '${c.accounts.length} agen  •  ${c.activeAgentCount} berjalan',
+                            '${c.accounts.length} agen · ${c.activeAgentCount} aktif',
                             style: TextStyle(fontSize: 12, color: muted),
                           ),
                         ],
@@ -694,14 +1081,34 @@ class _HomeShellState extends State<HomeShell> {
                     ],
                   ),
                 ),
+                OutlinedButton(
+                  onPressed: c.isRefreshing ? null : () {
+                    c.hapticLight();
+                    c.refreshAll();
+                  },
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(color: borderCol),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    minimumSize: const Size(0, 34),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  child: Text(
+                    c.isRefreshing ? 'Sinkron...' : 'Sinkron',
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                const SizedBox(width: 8),
                 FilledButton(
                   onPressed: _showCreateRoomSheet,
                   style: FilledButton.styleFrom(
-                    backgroundColor: isDark ? Colors.white : const Color(0xFF0F172A),
-                    foregroundColor: isDark ? Colors.black : Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 0),
+                    backgroundColor: isDark ? const Color(0xFF27272A) : const Color(0xFF18181B),
+                    foregroundColor: const Color(0xFFF4F4F5),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
                     minimumSize: const Size(0, 34),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(99)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      side: BorderSide(color: isDark ? const Color(0xFF3F3F46) : Colors.transparent),
+                    ),
                   ),
                   child: const Text('+ Ruang', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
                 ),
@@ -709,13 +1116,14 @@ class _HomeShellState extends State<HomeShell> {
             ),
           ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 18),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
           child: TextField(
             controller: _searchCtrl,
             onChanged: (v) => setState(() => _roomQuery = v),
             decoration: InputDecoration(
+              prefixIcon: Icon(Icons.search_rounded, size: 19, color: muted),
               hintText: 'Cari ruang, agen, atau folder...',
-              hintStyle: TextStyle(color: muted, fontSize: 13),
+              hintStyle: TextStyle(color: muted, fontSize: 13.5),
               isDense: true,
               filled: true,
               fillColor: cardBg,
@@ -744,7 +1152,7 @@ class _HomeShellState extends State<HomeShell> {
           height: 46,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(18, 10, 18, 6),
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
             itemCount: chips.length,
             separatorBuilder: (_, __) => const SizedBox(width: 6),
             itemBuilder: (_, idx) {
@@ -760,17 +1168,21 @@ class _HomeShellState extends State<HomeShell> {
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     color: sel
-                        ? (isDark ? Colors.white : const Color(0xFF0F172A))
+                        ? (isDark ? const Color(0xFF27272A) : const Color(0xFF18181B))
                         : cardBg,
-                    borderRadius: BorderRadius.circular(8),
-                    border: sel ? null : Border.all(color: borderCol),
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(
+                      color: sel
+                          ? (isDark ? const Color(0xFF52525B) : const Color(0xFF18181B))
+                          : borderCol,
+                    ),
                   ),
                   child: Text(
                     label,
                     style: TextStyle(
-                      fontSize: 11.5,
+                      fontSize: 12,
                       fontWeight: sel ? FontWeight.w800 : FontWeight.w600,
-                      color: sel ? (isDark ? Colors.black : Colors.white) : muted,
+                      color: sel ? const Color(0xFFF4F4F5) : muted,
                     ),
                   ),
                 ),
@@ -790,7 +1202,7 @@ class _HomeShellState extends State<HomeShell> {
                   )
                 : ListView.separated(
                     physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
-                    padding: const EdgeInsets.fromLTRB(18, 6, 18, 24),
+                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
                     itemCount: filtered.length,
                     separatorBuilder: (_, __) => const SizedBox(height: 8),
                     itemBuilder: (_, i) {
@@ -804,11 +1216,12 @@ class _HomeShellState extends State<HomeShell> {
                       final acts = c.roomActivities[r.id]?.values.toList() ?? <AgentActivity>[];
                       final unread = c.unreadCounts[r.id] ?? 0;
                       final active = acts.isNotEmpty;
+                      final timeText = _formatRoomTime(c.roomLastActivity[r.id] ?? r.updatedAt);
                       final subText = active
-                          ? '@${acts.first.slug} • ${acts.first.detail.isNotEmpty ? acts.first.detail : "sedang memproses..."}'
+                          ? '@${acts.first.slug} · ${acts.first.detail.isNotEmpty ? acts.first.detail : "sedang memproses..."}'
                           : (r.kind == 'dm'
                               ? 'DM Pribadi'
-                              : '${r.memberIds.length} anggota • maks ${r.maxHops} hop');
+                              : '${r.memberIds.length} anggota · maks ${r.maxHops} hop');
 
                       return RepaintBoundary(
                         child: Dismissible(
@@ -865,14 +1278,14 @@ class _HomeShellState extends State<HomeShell> {
                               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
                               decoration: BoxDecoration(
                                 color: selected
-                                    ? (isDark ? const Color(0xFF1F1F1F) : const Color(0xFFE2E8F0))
+                                    ? (isDark ? const Color(0xFF222228) : const Color(0xFFE2E8F0))
                                     : cardBg,
                                 borderRadius: BorderRadius.circular(14),
                                 border: Border.all(
                                   color: selected
-                                      ? (isDark ? Colors.white : const Color(0xFF0F172A))
+                                      ? const Color(0xFF22C55E)
                                       : (active
-                                          ? (isDark ? const Color(0xFF1F3D2B) : const Color(0xFF86EFAC))
+                                          ? (isDark ? const Color(0xFF1F4D2E) : const Color(0xFF86EFAC))
                                           : borderCol),
                                 ),
                               ),
@@ -882,27 +1295,26 @@ class _HomeShellState extends State<HomeShell> {
                                     clipBehavior: Clip.none,
                                     children: [
                                       Container(
-                                        width: 42,
-                                        height: 42,
+                                        width: 46,
+                                        height: 46,
                                         decoration: BoxDecoration(
                                           color: selected
-                                              ? (isDark ? Colors.white : const Color(0xFF0F172A))
-                                              : (active
-                                                  ? (isDark ? Colors.white : const Color(0xFF0F172A))
-                                                  : (dmAcc != null
-                                                      ? parseHexColor(dmAcc.color)
-                                                      : (isDark
-                                                          ? const Color(0xFF1E1E1E)
-                                                          : const Color(0xFFF1F5F9)))),
-                                          borderRadius: BorderRadius.circular(12),
+                                              ? const Color(0xFF22C55E)
+                                              : (dmAcc != null
+                                                  ? parseHexColor(dmAcc.color).withValues(alpha: 0.20)
+                                                  : (isDark
+                                                      ? const Color(0xFF1D1D22)
+                                                      : const Color(0xFFF1F5F9))),
+                                          borderRadius: BorderRadius.circular(13),
+                                          border: Border.all(
+                                            color: dmAcc != null
+                                                ? parseHexColor(dmAcc.color).withValues(alpha: 0.40)
+                                                : borderCol,
+                                          ),
                                         ),
                                         alignment: Alignment.center,
                                         child: selected
-                                            ? Icon(
-                                                Icons.check_rounded,
-                                                size: 22,
-                                                color: isDark ? Colors.black : Colors.white,
-                                              )
+                                            ? const Icon(Icons.check_rounded, size: 22, color: Colors.black)
                                             : Text(
                                                 dmAcc != null
                                                     ? dmAcc.displayName
@@ -911,14 +1323,12 @@ class _HomeShellState extends State<HomeShell> {
                                                     : '#',
                                                 style: TextStyle(
                                                   fontWeight: FontWeight.w800,
-                                                  fontSize: 14,
-                                                  color: active
-                                                      ? (isDark ? Colors.black : Colors.white)
-                                                      : (dmAcc != null
-                                                          ? Colors.white
-                                                          : (isDark
-                                                              ? const Color(0xFFE5E5E5)
-                                                              : const Color(0xFF334155))),
+                                                  fontSize: 15,
+                                                  color: dmAcc != null
+                                                      ? parseHexColor(dmAcc.color)
+                                                      : (isDark
+                                                          ? const Color(0xFFD4D4D8)
+                                                          : const Color(0xFF334155)),
                                                 ),
                                               ),
                                       ),
@@ -927,8 +1337,8 @@ class _HomeShellState extends State<HomeShell> {
                                           right: -2,
                                           top: -2,
                                           child: Container(
-                                            width: 10,
-                                            height: 10,
+                                            width: 11,
+                                            height: 11,
                                             decoration: BoxDecoration(
                                               color: const Color(0xFF22C55E),
                                               shape: BoxShape.circle,
@@ -954,28 +1364,47 @@ class _HomeShellState extends State<HomeShell> {
                                                   color: Color(0xFFF59E0B),
                                                 ),
                                               ),
-                                            Flexible(
+                                            Expanded(
                                               child: Text(
                                                 r.title,
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: const TextStyle(
-                                                  fontSize: 14.5,
+                                                  fontSize: 15,
                                                   fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ),
+                                            if (timeText.isNotEmpty) ...[
+                                              const SizedBox(width: 8),
+                                              Text(
+                                                timeText,
+                                                style: TextStyle(fontSize: 11, color: muted),
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: Text(
+                                                subText,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 12.5,
+                                                  color: active ? const Color(0xFF22C55E) : muted,
+                                                  fontWeight: active ? FontWeight.w600 : FontWeight.normal,
                                                 ),
                                               ),
                                             ),
                                             if (r.folder.trim().isNotEmpty) ...[
                                               const SizedBox(width: 6),
                                               Container(
-                                                padding: const EdgeInsets.symmetric(
-                                                  horizontal: 7,
-                                                  vertical: 2,
-                                                ),
+                                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                                                 decoration: BoxDecoration(
-                                                  color: isDark
-                                                      ? const Color(0xFF1E1E1E)
-                                                      : const Color(0xFFF1F5F9),
+                                                  color: isDark ? const Color(0xFF1D1D22) : const Color(0xFFF1F5F9),
                                                   borderRadius: BorderRadius.circular(6),
                                                 ),
                                                 child: Text(
@@ -984,40 +1413,29 @@ class _HomeShellState extends State<HomeShell> {
                                                 ),
                                               ),
                                             ],
+                                            if (unread > 0 && !selected) ...[
+                                              const SizedBox(width: 6),
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  color: const Color(0xFF22C55E),
+                                                  borderRadius: BorderRadius.circular(99),
+                                                ),
+                                                child: Text(
+                                                  '$unread',
+                                                  style: const TextStyle(
+                                                    color: Color(0xFF052E16),
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w800,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
                                           ],
-                                        ),
-                                        const SizedBox(height: 3),
-                                        Text(
-                                          subText,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            color: active ? const Color(0xFF22C55E) : muted,
-                                            fontWeight: active ? FontWeight.w600 : FontWeight.normal,
-                                          ),
                                         ),
                                       ],
                                     ),
                                   ),
-                                  if (unread > 0 && !selected) ...[
-                                    const SizedBox(width: 8),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                      decoration: BoxDecoration(
-                                        color: isDark ? Colors.white : const Color(0xFF0F172A),
-                                        borderRadius: BorderRadius.circular(99),
-                                      ),
-                                      child: Text(
-                                        '$unread',
-                                        style: TextStyle(
-                                          color: isDark ? Colors.black : Colors.white,
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
                                 ],
                               ),
                             ),
@@ -1034,8 +1452,8 @@ class _HomeShellState extends State<HomeShell> {
 
   Widget _buildAccountsTab(BuildContext context, bool isDark) {
     final c = widget.client;
-    final cardBg = isDark ? const Color(0xFF141414) : Colors.white;
-    final borderCol = isDark ? const Color(0xFF242424) : const Color(0xFFE2E8F0);
+    final cardBg = isDark ? const Color(0xFF121215) : Colors.white;
+    final borderCol = isDark ? const Color(0xFF232329) : const Color(0xFFE2E8F0);
     final muted = isDark ? const Color(0xFF8E8E93) : const Color(0xFF64748B);
 
     final allTags = c.accounts.expand((a) => a.tags).toSet().toList()..sort();
@@ -1052,7 +1470,7 @@ class _HomeShellState extends State<HomeShell> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(18, 14, 18, 10),
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
           child: Row(
             children: [
               Expanded(
@@ -1060,27 +1478,38 @@ class _HomeShellState extends State<HomeShell> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'AKUN & KUOTA',
+                      'Akun & Kuota',
                       style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${c.accounts.length} agen terdaftar • ${c.wsConnected ? "Live Sync" : "Offline"}',
+                      '${c.accounts.length} agen terdaftar · ${c.wsConnected ? "Live Sync" : "Offline"}',
                       style: TextStyle(fontSize: 12, color: muted),
                     ),
                   ],
                 ),
               ),
-              IconButton(
-                onPressed: c.refreshAll,
-                icon: const Icon(Icons.refresh_rounded),
-                tooltip: 'Refresh',
+              OutlinedButton(
+                onPressed: c.isRefreshing ? null : () {
+                  c.hapticLight();
+                  c.refreshAll();
+                },
+                style: OutlinedButton.styleFrom(
+                  side: BorderSide(color: borderCol),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  minimumSize: const Size(0, 34),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                child: Text(
+                  c.isRefreshing ? 'Memuat...' : 'Muat Ulang',
+                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                ),
               ),
             ],
           ),
         ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 18),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Row(
             children: [
               Expanded(
@@ -1121,7 +1550,7 @@ class _HomeShellState extends State<HomeShell> {
             height: 46,
             child: ListView(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.fromLTRB(18, 10, 18, 6),
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
               children: [
                 _TagFilterPill(
                   label: 'Semua (${c.accounts.length})',
@@ -1152,20 +1581,21 @@ class _HomeShellState extends State<HomeShell> {
             onRefresh: c.refreshAll,
             child: ListView.separated(
               physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
-              padding: const EdgeInsets.fromLTRB(18, 6, 18, 24),
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
               itemCount: filtered.length,
               separatorBuilder: (_, __) => const SizedBox(height: 10),
               itemBuilder: (_, i) {
                 final a = filtered[i];
                 final pct = a.quotaPct;
                 final low = pct != null && pct < 30;
+                final checking = _checkingQuotaIds.contains(a.id);
                 final barColor = pct == null
-                    ? const Color(0xFF525252)
+                    ? const Color(0xFF52525B)
                     : (pct < 15
                         ? const Color(0xFFEF4444)
                         : (low
                             ? const Color(0xFFF59E0B)
-                            : (isDark ? Colors.white : const Color(0xFF0F172A))));
+                            : const Color(0xFF22C55E)));
 
                 return RepaintBoundary(
                   child: Container(
@@ -1183,19 +1613,22 @@ class _HomeShellState extends State<HomeShell> {
                         Row(
                           children: [
                             Container(
-                              width: 38,
-                              height: 38,
+                              width: 40,
+                              height: 40,
                               decoration: BoxDecoration(
-                                color: parseHexColor(a.color),
-                                borderRadius: BorderRadius.circular(10),
+                                color: parseHexColor(a.color).withValues(alpha: 0.20),
+                                borderRadius: BorderRadius.circular(11),
+                                border: Border.all(
+                                  color: parseHexColor(a.color).withValues(alpha: 0.40),
+                                ),
                               ),
                               alignment: Alignment.center,
                               child: Text(
                                 a.displayName
                                     .substring(0, a.displayName.length >= 2 ? 2 : 1)
                                     .toUpperCase(),
-                                style: const TextStyle(
-                                  color: Colors.white,
+                                style: TextStyle(
+                                  color: parseHexColor(a.color),
                                   fontWeight: FontWeight.w800,
                                   fontSize: 13,
                                 ),
@@ -1208,11 +1641,11 @@ class _HomeShellState extends State<HomeShell> {
                                 children: [
                                   Text(
                                     a.displayName,
-                                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
                                   ),
                                   Text(
-                                    '@${a.slug} • ${a.status}',
-                                    style: TextStyle(fontSize: 11.5, color: low ? const Color(0xFFF59E0B) : muted),
+                                    '@${a.slug} · ${a.status}',
+                                    style: TextStyle(fontSize: 12, color: low ? const Color(0xFFF59E0B) : muted),
                                   ),
                                 ],
                               ),
@@ -1229,15 +1662,15 @@ class _HomeShellState extends State<HomeShell> {
                                 }
                               },
                               style: FilledButton.styleFrom(
-                                backgroundColor: isDark ? Colors.white : const Color(0xFF0F172A),
-                                foregroundColor: isDark ? Colors.black : Colors.white,
+                                backgroundColor: isDark ? const Color(0xFF27272A) : const Color(0xFF18181B),
+                                foregroundColor: const Color(0xFFF4F4F5),
                                 padding: const EdgeInsets.symmetric(horizontal: 12),
-                                minimumSize: const Size(0, 30),
+                                minimumSize: const Size(0, 32),
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                               ),
                               child: const Text(
                                 'Chat DM',
-                                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
                               ),
                             ),
                           ],
@@ -1252,17 +1685,17 @@ class _HomeShellState extends State<HomeShell> {
                                       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                                       decoration: BoxDecoration(
                                         color: isDark
-                                            ? const Color(0xFF1E1E1E)
+                                            ? const Color(0xFF1C1C22)
                                             : const Color(0xFFF1F5F9),
                                         borderRadius: BorderRadius.circular(6),
                                       ),
                                       child: Text(
                                         '#$t',
                                         style: TextStyle(
-                                          fontSize: 10,
+                                          fontSize: 10.5,
                                           fontWeight: FontWeight.w600,
                                           color: isDark
-                                              ? const Color(0xFFD4D4D4)
+                                              ? const Color(0xFFA1A1AA)
                                               : const Color(0xFF334155),
                                         ),
                                       ),
@@ -1270,54 +1703,87 @@ class _HomeShellState extends State<HomeShell> {
                                 .toList(),
                           ),
                         ],
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 12),
                         ClipRRect(
                           borderRadius: BorderRadius.circular(99),
-                          child: LinearProgressIndicator(
-                            value: (pct ?? 0) / 100.0,
-                            minHeight: 6,
-                            backgroundColor: isDark ? const Color(0xFF262626) : const Color(0xFFE2E8F0),
-                            color: barColor,
-                          ),
+                          child: checking
+                              ? const LinearProgressIndicator(
+                                  minHeight: 6,
+                                  backgroundColor: Color(0xFF232329),
+                                  color: Color(0xFF22C55E),
+                                )
+                              : LinearProgressIndicator(
+                                  value: (pct ?? 0) / 100.0,
+                                  minHeight: 6,
+                                  backgroundColor: isDark ? const Color(0xFF232329) : const Color(0xFFE2E8F0),
+                                  color: barColor,
+                                ),
                         ),
-                        const SizedBox(height: 6),
+                        const SizedBox(height: 10),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              pct != null ? 'Kuota mingguan: $pct%' : 'Belum dicek',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                color: low ? const Color(0xFFF59E0B) : muted,
-                                fontWeight: low ? FontWeight.w600 : FontWeight.normal,
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    checking
+                                        ? 'Sedang mengecek kuota...'
+                                        : (pct != null ? 'Kuota mingguan: $pct%' : 'Belum dicek'),
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: checking
+                                          ? const Color(0xFF22C55E)
+                                          : (low ? const Color(0xFFF59E0B) : muted),
+                                      fontWeight: (low || checking) ? FontWeight.w600 : FontWeight.normal,
+                                    ),
+                                  ),
+                                  if (a.extraQuotaText.isNotEmpty)
+                                    Text(
+                                      'Token Tambahan: ${a.extraQuotaText}',
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: Color(0xFF22C55E),
+                                      ),
+                                    ),
+                                ],
                               ),
                             ),
-                            GestureDetector(
-                              onTap: () async {
-                                c.hapticLight();
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text('Mengecek kuota @${a.slug}...')),
-                                );
-                                await c.refreshAccountQuota(a.id);
-                              },
-                              child: const Text(
-                                'Cek Kuota',
-                                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                            OutlinedButton(
+                              onPressed: checking
+                                  ? null
+                                  : () async {
+                                      c.hapticLight();
+                                      setState(() => _checkingQuotaIds.add(a.id));
+                                      try {
+                                        await c.refreshAccountQuota(a.id);
+                                      } catch (e) {
+                                        if (context.mounted) {
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            SnackBar(content: Text('Gagal cek kuota: $e')),
+                                          );
+                                        }
+                                      } finally {
+                                        if (mounted) {
+                                          setState(() => _checkingQuotaIds.remove(a.id));
+                                        }
+                                      }
+                                    },
+                              style: OutlinedButton.styleFrom(
+                                side: BorderSide(color: borderCol),
+                                padding: const EdgeInsets.symmetric(horizontal: 12),
+                                minimumSize: const Size(0, 32),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                              ),
+                              child: Text(
+                                checking ? 'Mengecek...' : 'Cek Kuota',
+                                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
                               ),
                             ),
                           ],
                         ),
-                        if (a.extraQuotaText.isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            'Token Tambahan: ${a.extraQuotaText}',
-                            style: const TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFF22C55E),
-                            ),
-                          ),
-                        ],
                       ],
                     ),
                   ),
@@ -1332,14 +1798,19 @@ class _HomeShellState extends State<HomeShell> {
 
   Widget _buildVaultTab(BuildContext context, bool isDark) {
     final c = widget.client;
-    final cardBg = isDark ? const Color(0xFF141414) : Colors.white;
-    final borderCol = isDark ? const Color(0xFF242424) : const Color(0xFFE2E8F0);
+    final cardBg = isDark ? const Color(0xFF121215) : Colors.white;
+    final borderCol = isDark ? const Color(0xFF232329) : const Color(0xFFE2E8F0);
     final muted = isDark ? const Color(0xFF8E8E93) : const Color(0xFF64748B);
+
+    final filteredVault = c.vaultItems.where((v) {
+      if (_vaultCatFilter == 'all') return true;
+      return v.category == _vaultCatFilter;
+    }).toList();
 
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(18, 14, 18, 10),
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
           child: Row(
             children: [
               Expanded(
@@ -1347,26 +1818,36 @@ class _HomeShellState extends State<HomeShell> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'SHARED VAULT',
+                      'Shared Vault',
                       style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Shared Brain • Media Google Drive & Favorit',
+                      'Shared Brain · Media Drive · Favorit',
                       style: TextStyle(fontSize: 12, color: muted),
                     ),
                   ],
                 ),
               ),
-              IconButton(
-                onPressed: c.refreshAll,
-                icon: const Icon(Icons.refresh_rounded),
+              FilledButton(
+                onPressed: _showCreateVaultSheet,
+                style: FilledButton.styleFrom(
+                  backgroundColor: isDark ? const Color(0xFF27272A) : const Color(0xFF18181B),
+                  foregroundColor: const Color(0xFFF4F4F5),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  minimumSize: const Size(0, 34),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    side: BorderSide(color: isDark ? const Color(0xFF3F3F46) : Colors.transparent),
+                  ),
+                ),
+                child: const Text('+ Tambah', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
               ),
             ],
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
           child: Container(
             padding: const EdgeInsets.all(4),
             decoration: BoxDecoration(
@@ -1376,92 +1857,127 @@ class _HomeShellState extends State<HomeShell> {
             ),
             child: Row(
               children: [
-                _VaultSeg('Skill/SOP (${c.vaultItems.length})', _vaultSubTab == 0, isDark, () => setState(() => _vaultSubTab = 0)),
+                _VaultSeg('Otak (${c.vaultItems.length})', _vaultSubTab == 0, isDark, () => setState(() => _vaultSubTab = 0)),
                 _VaultSeg('Drive (${c.mediaAssets.length})', _vaultSubTab == 1, isDark, () => setState(() => _vaultSubTab = 1)),
                 _VaultSeg('Favorit (${c.bookmarks.length})', _vaultSubTab == 2, isDark, () => setState(() => _vaultSubTab = 2)),
               ],
             ),
           ),
         ),
+        if (_vaultSubTab == 0)
+          SizedBox(
+            height: 38,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              children: [
+                ('all', 'Semua'),
+                ('skill', 'Skill'),
+                ('memory', 'Memori'),
+                ('sop', 'SOP'),
+                ('secret', 'Secret'),
+              ].map((pair) {
+                final (key, label) = pair;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: _TagFilterPill(
+                    label: label,
+                    active: _vaultCatFilter == key,
+                    isDark: isDark,
+                    bg: cardBg,
+                    border: borderCol,
+                    muted: muted,
+                    onTap: () => setState(() => _vaultCatFilter = key),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
         Expanded(
           child: RefreshIndicator(
             onRefresh: c.refreshAll,
             child: _vaultSubTab == 0
-                ? ListView.separated(
-                    physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
-                    padding: const EdgeInsets.fromLTRB(18, 6, 18, 24),
-                    itemCount: c.vaultItems.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 8),
-                    itemBuilder: (_, i) {
-                      final v = c.vaultItems[i];
-                      final isSecret = v.category == 'secret';
-                      return Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: cardBg,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: isSecret
-                                ? (isDark ? const Color(0xFF1F3D2B) : const Color(0xFF86EFAC))
-                                : borderCol,
-                          ),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    v.title,
-                                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
-                                  ),
+                ? (filteredVault.isEmpty
+                    ? Center(child: Text('Belum ada catatan di kategori ini.', style: TextStyle(color: muted)))
+                    : ListView.separated(
+                        physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                        itemCount: filteredVault.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 8),
+                        itemBuilder: (_, i) {
+                          final v = filteredVault[i];
+                          final isSecret = v.category == 'secret';
+                          return InkWell(
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: () => _showVaultDetailSheet(v),
+                            child: Container(
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: cardBg,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: isSecret
+                                      ? (isDark ? const Color(0xFF1F4D2E) : const Color(0xFF86EFAC))
+                                      : borderCol,
                                 ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: isSecret
-                                        ? const Color(0xFF0C1610)
-                                        : (isDark ? const Color(0xFF1F1F1F) : const Color(0xFFF1F5F9)),
-                                    borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          v.title,
+                                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                                        ),
+                                      ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                        decoration: BoxDecoration(
+                                          color: isSecret
+                                              ? const Color(0xFF0C1610)
+                                              : (isDark ? const Color(0xFF1F1F25) : const Color(0xFFF1F5F9)),
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: Text(
+                                          v.category.toUpperCase(),
+                                          style: TextStyle(
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: isSecret ? const Color(0xFF22C55E) : muted,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                  child: Text(
-                                    v.category.toUpperCase(),
-                                    style: TextStyle(
-                                      fontSize: 9.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: isSecret ? const Color(0xFF22C55E) : muted,
-                                    ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    isSecret
+                                        ? 'Terenkripsi AES-256-GCM · Ketuk untuk detail'
+                                        : v.content,
+                                    maxLines: 3,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 12.5, color: muted, height: 1.4),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
-                            const SizedBox(height: 6),
-                            Text(
-                              isSecret
-                                  ? 'Terenkripsi AES-256-GCM • Metadata aman'
-                                  : v.content,
-                              maxLines: 3,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 12, color: muted, height: 1.38),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  )
+                          );
+                        },
+                      ))
                 : (_vaultSubTab == 1
                     ? (c.mediaAssets.isEmpty
-                        ? Center(child: Text('Belum ada media di Drive.', style: TextStyle(color: muted)))
+                        ? Center(child: Text('Belum ada media di Galeri Drive.', style: TextStyle(color: muted)))
                         : ListView.separated(
                             physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
-                            padding: const EdgeInsets.fromLTRB(18, 6, 18, 24),
+                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                             itemCount: c.mediaAssets.length,
                             separatorBuilder: (_, __) => const SizedBox(height: 8),
                             itemBuilder: (_, i) {
                               final m = c.mediaAssets[i];
                               return Container(
-                                padding: const EdgeInsets.all(12),
+                                padding: const EdgeInsets.all(13),
                                 decoration: BoxDecoration(
                                   color: cardBg,
                                   borderRadius: BorderRadius.circular(14),
@@ -1470,10 +1986,10 @@ class _HomeShellState extends State<HomeShell> {
                                 child: Row(
                                   children: [
                                     Container(
-                                      width: 40,
-                                      height: 40,
+                                      width: 42,
+                                      height: 42,
                                       decoration: BoxDecoration(
-                                        color: isDark ? const Color(0xFF1F1F1F) : const Color(0xFFF1F5F9),
+                                        color: isDark ? const Color(0xFF1F1F25) : const Color(0xFFF1F5F9),
                                         borderRadius: BorderRadius.circular(10),
                                       ),
                                       child: Icon(
@@ -1492,20 +2008,27 @@ class _HomeShellState extends State<HomeShell> {
                                             m.title,
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
                                           ),
                                           Text(
-                                            '${m.status}${m.driveWebUrl != null ? " • Tersinkron Drive" : ""}',
+                                            '${m.status}${m.accountSlug != null ? " · @${m.accountSlug}" : ""}',
                                             style: TextStyle(
-                                              fontSize: 11,
+                                              fontSize: 11.5,
                                               color: m.driveWebUrl != null ? const Color(0xFF22C55E) : muted,
                                             ),
                                           ),
                                         ],
                                       ),
                                     ),
-                                    if (m.driveWebUrl != null)
-                                      FilledButton(
+                                    if (m.driveWebUrl != null) ...[
+                                      IconButton(
+                                        icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                                        tooltip: 'Buka di Google Drive',
+                                        onPressed: () => _openExternalUrl(m.driveWebUrl!),
+                                      ),
+                                      IconButton(
+                                        icon: const Icon(Icons.copy_rounded, size: 17),
+                                        tooltip: 'Salin Link Drive',
                                         onPressed: () {
                                           c.hapticLight();
                                           Clipboard.setData(ClipboardData(text: m.driveWebUrl!));
@@ -1513,15 +2036,8 @@ class _HomeShellState extends State<HomeShell> {
                                             const SnackBar(content: Text('Link Google Drive disalin')),
                                           );
                                         },
-                                        style: FilledButton.styleFrom(
-                                          backgroundColor: isDark ? Colors.white : const Color(0xFF0F172A),
-                                          foregroundColor: isDark ? Colors.black : Colors.white,
-                                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                                          minimumSize: const Size(0, 28),
-                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                        ),
-                                        child: const Text('Salin', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
                                       ),
+                                    ],
                                   ],
                                 ),
                               );
@@ -1531,7 +2047,7 @@ class _HomeShellState extends State<HomeShell> {
                         ? Center(child: Text('Belum ada pesan favorit.', style: TextStyle(color: muted)))
                         : ListView.separated(
                             physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
-                            padding: const EdgeInsets.fromLTRB(18, 6, 18, 24),
+                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                             itemCount: c.bookmarks.length,
                             separatorBuilder: (_, __) => const SizedBox(height: 8),
                             itemBuilder: (_, i) {
@@ -1547,11 +2063,10 @@ class _HomeShellState extends State<HomeShell> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Row(
-                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                       children: [
                                         Expanded(
                                           child: Text(
-                                            '${b.senderName} • ${b.roomTitle}',
+                                            '${b.senderName} · ${b.roomTitle}',
                                             style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
                                           ),
                                         ),
@@ -1565,9 +2080,15 @@ class _HomeShellState extends State<HomeShell> {
                                             );
                                           },
                                         ),
+                                        IconButton(
+                                          icon: const Icon(Icons.bookmark_remove_outlined, size: 18, color: Color(0xFFEF4444)),
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: () => c.toggleBookmark(b.messageId),
+                                        ),
                                       ],
                                     ),
-                                    Text(b.content, maxLines: 4, overflow: TextOverflow.ellipsis),
+                                    const SizedBox(height: 4),
+                                    Text(b.content, maxLines: 5, overflow: TextOverflow.ellipsis, style: const TextStyle(height: 1.42)),
                                   ],
                                 ),
                               );
@@ -1581,25 +2102,63 @@ class _HomeShellState extends State<HomeShell> {
 
   Widget _buildSettingsTab(BuildContext context, bool isDark) {
     final c = widget.client;
-    final cardBg = isDark ? const Color(0xFF141414) : Colors.white;
-    final borderCol = isDark ? const Color(0xFF222222) : const Color(0xFFE2E8F0);
+    final cardBg = isDark ? const Color(0xFF121215) : Colors.white;
+    final borderCol = isDark ? const Color(0xFF232329) : const Color(0xFFE2E8F0);
     final muted = isDark ? const Color(0xFF8E8E93) : const Color(0xFF64748B);
+    final secretCount = c.vaultItems.where((v) => v.category == 'secret').length;
 
     return ListView(
       physics: const BouncingScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(18, 14, 18, 32),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
       children: [
         const Text(
-          'Pengaturan Sistem',
+          'Setelan & Konektor',
           style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 2),
         Text(
-          'Koneksi Server, Tampilan AMOLED, Cache & Pembaruan',
+          'Profil Owner, Konektor Server, Tampilan & Pembaruan',
           style: TextStyle(fontSize: 12, color: muted),
         ),
         const SizedBox(height: 18),
-        _SectionCap('KONEKSI SERVER', muted),
+        _SectionCap('PROFIL OWNER', muted),
+        const SizedBox(height: 8),
+        Container(
+          decoration: BoxDecoration(
+            color: cardBg,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: borderCol),
+          ),
+          child: ListTile(
+            leading: Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF242429) : const Color(0xFFF1F5F9),
+                borderRadius: BorderRadius.circular(11),
+              ),
+              alignment: Alignment.center,
+              child: Text(
+                c.ownerName.isNotEmpty ? c.ownerName[0].toUpperCase() : 'O',
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+              ),
+            ),
+            title: Text('${c.ownerName} · ${c.ownerRole}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+            subtitle: Text('Token: MuseBox Android APK (Aktif)', style: TextStyle(fontSize: 11.5, color: muted)),
+            trailing: OutlinedButton(
+              onPressed: _showEditProfileDialog,
+              style: OutlinedButton.styleFrom(
+                side: BorderSide(color: borderCol),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                minimumSize: const Size(0, 30),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              child: const Text('Edit', style: TextStyle(fontSize: 11.5)),
+            ),
+          ),
+        ),
+        const SizedBox(height: 18),
+        _SectionCap('KONEKTOR & SERVER MUSEBOX', muted),
         const SizedBox(height: 8),
         Container(
           decoration: BoxDecoration(
@@ -1610,49 +2169,71 @@ class _HomeShellState extends State<HomeShell> {
           child: Column(
             children: [
               ListTile(
-                title: const Text('URL Server Aktif', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+                title: const Text('Server MuseBox (REST / WS)', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
                 subtitle: Text(
-                  '${c.baseUrl} • ${c.wsConnected ? "Online" : "Offline"}${c.lastLatencyMs != null ? " (${c.lastLatencyMs} ms)" : ""}',
+                  '${c.baseUrl} · ${c.wsConnected ? "Online" : "Offline"}${c.lastLatencyMs != null ? " (${c.lastLatencyMs} ms)" : ""}',
                   style: TextStyle(fontSize: 11.5, color: muted),
                 ),
-                trailing: FilledButton(
+                trailing: OutlinedButton(
                   onPressed: _showSwitchServerDialog,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: isDark ? Colors.white : const Color(0xFF0F172A),
-                    foregroundColor: isDark ? Colors.black : Colors.white,
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(color: borderCol),
                     padding: const EdgeInsets.symmetric(horizontal: 12),
-                    minimumSize: const Size(0, 28),
+                    minimumSize: const Size(0, 30),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
-                  child: const Text('Ganti', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+                  child: const Text('Ganti', style: TextStyle(fontSize: 11.5)),
                 ),
               ),
               Divider(height: 1, color: borderCol, indent: 16, endIndent: 16),
               ListTile(
-                title: const Text('Konektor Google Drive', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
-                subtitle: Text('Tes sinkronisasi rclone server', style: TextStyle(fontSize: 11.5, color: muted)),
+                title: const Text('Google Drive (rclone Media Vault)', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+                subtitle: Text(
+                  _driveLastStatus ?? '${c.mediaAssets.length} media tersinkron di server',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: _driveLastStatus != null ? const Color(0xFF22C55E) : muted,
+                  ),
+                ),
                 trailing: OutlinedButton(
-                  onPressed: () async {
-                    c.hapticLight();
-                    try {
-                      final msg = await c.testGdriveConnector();
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-                      }
-                    } catch (e) {
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
-                      }
-                    }
-                  },
+                  onPressed: _testingDrive
+                      ? null
+                      : () async {
+                          c.hapticLight();
+                          setState(() => _testingDrive = true);
+                          try {
+                            final msg = await c.testGdriveConnector();
+                            if (mounted) {
+                              setState(() => _driveLastStatus = msg);
+                              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+                            }
+                          } catch (e) {
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+                            }
+                          } finally {
+                            if (mounted) setState(() => _testingDrive = false);
+                          }
+                        },
                   style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(horizontal: 12),
-                    minimumSize: const Size(0, 28),
+                    minimumSize: const Size(0, 30),
                     side: BorderSide(color: borderCol),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
-                  child: const Text('Tes', style: TextStyle(fontSize: 11.5)),
+                  child: Text(_testingDrive ? 'Mengetes...' : 'Tes', style: const TextStyle(fontSize: 11.5)),
                 ),
+              ),
+              Divider(height: 1, color: borderCol, indent: 16, endIndent: 16),
+              ListTile(
+                title: const Text('Secret Vault Terenkripsi', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+                subtitle: Text('$secretCount item AES-256-GCM · Ketuk untuk buka Vault', style: TextStyle(fontSize: 11.5, color: muted)),
+                trailing: const Icon(Icons.chevron_right_rounded, size: 18),
+                onTap: () => setState(() {
+                  _tab = 2;
+                  _vaultSubTab = 0;
+                  _vaultCatFilter = 'secret';
+                }),
               ),
             ],
           ),
@@ -1669,8 +2250,8 @@ class _HomeShellState extends State<HomeShell> {
           child: Column(
             children: [
               SwitchListTile(
-                title: const Text('Tema AMOLED Hitam Pekat', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
-                subtitle: Text('True OLED #000000 hemat baterai', style: TextStyle(fontSize: 11.5, color: muted)),
+                title: const Text('Tema AMOLED Gelap', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+                subtitle: Text('Kontras lembut nyaman di mata', style: TextStyle(fontSize: 11.5, color: muted)),
                 value: c.isDark,
                 onChanged: (_) {
                   c.hapticSelect();
@@ -1692,15 +2273,13 @@ class _HomeShellState extends State<HomeShell> {
                 title: const Text('Haptic Feedback Android', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
                 subtitle: Text('Getaran mikro saat kirim, hold & swipe', style: TextStyle(fontSize: 11.5, color: muted)),
                 value: c.hapticEnabled,
-                onChanged: (_) {
-                  c.toggleHaptic();
-                },
+                onChanged: (_) => c.toggleHaptic(),
               ),
             ],
           ),
         ),
         const SizedBox(height: 18),
-        _SectionCap('SHARED VAULT & PEMELIHARAAN', muted),
+        _SectionCap('PEMBARUAN & PEMELIHARAAN', muted),
         const SizedBox(height: 8),
         Container(
           decoration: BoxDecoration(
@@ -1711,99 +2290,87 @@ class _HomeShellState extends State<HomeShell> {
           child: Column(
             children: [
               ListTile(
-                title: const Text('Skill, SOP & Memori Agen', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
-                trailing: Text('${c.vaultItems.length} item ›', style: TextStyle(fontSize: 12, color: muted)),
-                onTap: () => setState(() {
-                  _tab = 2;
-                  _vaultSubTab = 0;
-                }),
-              ),
-              Divider(height: 1, color: borderCol, indent: 16, endIndent: 16),
-              ListTile(
-                title: const Text('Galeri Media Google Drive', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
-                trailing: Text('${c.mediaAssets.length} file ›', style: TextStyle(fontSize: 12, color: muted)),
-                onTap: () => setState(() {
-                  _tab = 2;
-                  _vaultSubTab = 1;
-                }),
+                title: const Text('Periksa Pembaruan APK', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+                subtitle: Text('Versi terpasang: v${MuseBoxClient.appVersion}', style: TextStyle(fontSize: 11.5, color: muted)),
+                trailing: OutlinedButton(
+                  onPressed: _checkingUpdate
+                      ? null
+                      : () async {
+                          c.hapticLight();
+                          setState(() => _checkingUpdate = true);
+                          try {
+                            final info = await c.checkLatestRelease();
+                            if (!context.mounted) return;
+                            if (info.hasUpdate) {
+                              showDialog(
+                                context: context,
+                                builder: (ctx) => AlertDialog(
+                                  backgroundColor: isDark ? const Color(0xFF141418) : Colors.white,
+                                  title: Text('Update ${info.latestTag} Tersedia', style: const TextStyle(fontWeight: FontWeight.w800)),
+                                  content: const Text('APK versi terbaru siap diunduh langsung dari GitHub Releases.'),
+                                  actions: [
+                                    TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Nanti')),
+                                    FilledButton(
+                                      onPressed: () {
+                                        Navigator.pop(ctx);
+                                        _openExternalUrl(info.apkDownloadUrl ?? info.htmlUrl);
+                                      },
+                                      child: const Text('Download APK'),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            } else {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Sudah versi terbaru (${info.latestTag})')),
+                              );
+                            }
+                          } catch (e) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+                            }
+                          } finally {
+                            if (mounted) setState(() => _checkingUpdate = false);
+                          }
+                        },
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    minimumSize: const Size(0, 30),
+                    side: BorderSide(color: borderCol),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  child: Text(_checkingUpdate ? 'Mengecek...' : 'Cek Update', style: const TextStyle(fontSize: 11.5)),
+                ),
               ),
               Divider(height: 1, color: borderCol, indent: 16, endIndent: 16),
               ListTile(
                 title: const Text('Bersihkan Cache Lokal', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
-                subtitle: Text('Muat ulang ruang, akun & draft dari server', style: TextStyle(fontSize: 11.5, color: muted)),
+                subtitle: Text('Hapus cache lokal & muat ulang dari server', style: TextStyle(fontSize: 11.5, color: muted)),
                 trailing: OutlinedButton(
-                  onPressed: () async {
-                    c.hapticLight();
-                    await c.clearLocalCache();
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Cache lokal dibersihkan & data diperbarui')),
-                      );
-                    }
-                  },
+                  onPressed: _clearingCache
+                      ? null
+                      : () async {
+                          c.hapticLight();
+                          setState(() => _clearingCache = true);
+                          try {
+                            await c.clearLocalCache();
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('Cache dibersihkan & data disinkronkan')),
+                              );
+                            }
+                          } finally {
+                            if (mounted) setState(() => _clearingCache = false);
+                          }
+                        },
                   style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(horizontal: 12),
-                    minimumSize: const Size(0, 28),
+                    minimumSize: const Size(0, 30),
                     side: BorderSide(color: borderCol),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
-                  child: const Text('Bersihkan', style: TextStyle(fontSize: 11.5)),
+                  child: Text(_clearingCache ? 'Memproses...' : 'Bersihkan', style: const TextStyle(fontSize: 11.5)),
                 ),
-              ),
-              Divider(height: 1, color: borderCol, indent: 16, endIndent: 16),
-              ListTile(
-                title: const Text('Periksa Pembaruan APK', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
-                subtitle: Text('Versi saat ini: v${MuseBoxClient.appVersion}', style: TextStyle(fontSize: 11.5, color: muted)),
-                trailing: OutlinedButton(
-                  onPressed: () async {
-                    c.hapticLight();
-                    try {
-                      final info = await c.checkLatestRelease();
-                      if (!context.mounted) return;
-                      if (info.hasUpdate) {
-                        Clipboard.setData(ClipboardData(text: info.htmlUrl));
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text('Tersedia ${info.latestTag}! Link GitHub Release disalin ke clipboard.'),
-                          ),
-                        );
-                      } else {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('Sudah versi terbaru (${info.latestTag})')),
-                        );
-                      }
-                    } catch (e) {
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
-                      }
-                    }
-                  },
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    minimumSize: const Size(0, 28),
-                    side: BorderSide(color: borderCol),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                  child: const Text('Periksa', style: TextStyle(fontSize: 11.5)),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 18),
-        _SectionCap('SESI & KEAMANAN', muted),
-        const SizedBox(height: 8),
-        Container(
-          decoration: BoxDecoration(
-            color: cardBg,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: borderCol),
-          ),
-          child: Column(
-            children: [
-              ListTile(
-                title: Text('${c.ownerName} • ${c.ownerRole}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-                subtitle: Text('Token: MuseBox Android APK (Aktif)', style: TextStyle(fontSize: 11.5, color: muted)),
               ),
               Divider(height: 1, color: borderCol, indent: 16, endIndent: 16),
               ListTile(
@@ -1822,7 +2389,7 @@ class _HomeShellState extends State<HomeShell> {
         ),
         const SizedBox(height: 20),
         Text(
-          'MuseBox v${MuseBoxClient.appVersion} • 120Hz Native • pratamax00/musebox-mobile',
+          'MuseBox v${MuseBoxClient.appVersion} · 120Hz Native · pratamax00/musebox-mobile',
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 11, color: muted),
         ),
@@ -1916,16 +2483,18 @@ class _TagFilterPill extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 11),
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: active ? (isDark ? Colors.white : const Color(0xFF0F172A)) : bg,
+          color: active ? (isDark ? const Color(0xFF27272A) : const Color(0xFF18181B)) : bg,
           borderRadius: BorderRadius.circular(8),
-          border: active ? null : Border.all(color: border),
+          border: Border.all(
+            color: active ? (isDark ? const Color(0xFF52525B) : const Color(0xFF18181B)) : border,
+          ),
         ),
         child: Text(
           label,
           style: TextStyle(
             fontSize: 11.5,
             fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-            color: active ? (isDark ? Colors.black : Colors.white) : muted,
+            color: active ? const Color(0xFFF4F4F5) : muted,
           ),
         ),
       ),
@@ -1949,7 +2518,7 @@ class _VaultSeg extends StatelessWidget {
           duration: const Duration(milliseconds: 150),
           padding: const EdgeInsets.symmetric(vertical: 8),
           decoration: BoxDecoration(
-            color: active ? (isDark ? Colors.white : const Color(0xFF0F172A)) : Colors.transparent,
+            color: active ? (isDark ? const Color(0xFF27272A) : const Color(0xFF18181B)) : Colors.transparent,
             borderRadius: BorderRadius.circular(9),
           ),
           alignment: Alignment.center,
@@ -1961,7 +2530,7 @@ class _VaultSeg extends StatelessWidget {
               fontSize: 11.5,
               fontWeight: active ? FontWeight.w800 : FontWeight.w600,
               color: active
-                  ? (isDark ? Colors.black : Colors.white)
+                  ? const Color(0xFFF4F4F5)
                   : (isDark ? const Color(0xFF8E8E93) : const Color(0xFF64748B)),
             ),
           ),

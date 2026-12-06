@@ -4,6 +4,17 @@ All notable changes to **MuseBox Mobile** are documented in this file.
 
 ---
 
+## [1.4.0] - 2026-12-06
+
+### Improved
+- **Soft OLED Monochrome Contrast**: Replaced harsh pure `#FFFFFF` fills with eye-friendly soft zinc/graphite (`#242429` human bubbles, `#27272A` active chips, `#D4D4D8` primary actions) — zero glare at night.
+- **Crystal-Clear Chat Bubbles**: Added 22px colored agent avatar badge, bold colored sender header, hairline separator between header and body, and larger `14.5px` readable message text.
+- **Live Visual Progress Feedback**: Added 2px green top progress bar during sync, labeled `Sinkron` / `Muat Ulang` buttons (replacing ambiguous spinning icons), and per-account live progress bars on `Cek Kuota`.
+- **Auto-Update Floating Banner & Direct APK Download**: Silent GitHub Releases update check on boot with floating notification card and 1-tap direct APK download (`url_launcher`).
+- **Full MuseBox Vault & Settings Parity**: Added category filter + `+ Tambah` + read/copy/delete for Shared Vault, direct Google Drive open link, Edit Profil Owner (`PATCH /api/v1/auth/profile`), and Konektor & Server directory.
+
+---
+
 ## [1.3.0] - 2026-12-06
 
 ### Added

@@ -35,6 +35,15 @@ class _MuseBoxAppState extends State<MuseBoxApp> with WidgetsBindingObserver {
       _client.connectWs();
     }
     if (mounted) setState(() => _ready = true);
+    // Silent background update check on launch
+    _client.checkLatestRelease(silent: true).catchError(
+          (_) => const ReleaseUpdateInfo(
+            latestTag: 'v${MuseBoxClient.appVersion}',
+            htmlUrl: '',
+            apkDownloadUrl: null,
+            hasUpdate: false,
+          ),
+        );
   }
 
   @override
@@ -52,29 +61,30 @@ class _MuseBoxAppState extends State<MuseBoxApp> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  /// Soft OLED Monochrome palette: zero harsh pure-white glare on AMOLED.
   ThemeData _buildOledDarkTheme() {
     const oledBg = Color(0xFF000000);
-    const carbon = Color(0xFF141414);
-    const border = Color(0xFF242424);
+    const carbon = Color(0xFF121215);
+    const border = Color(0xFF232328);
 
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
       scaffoldBackgroundColor: oledBg,
       colorScheme: const ColorScheme.dark(
-        primary: Color(0xFFFFFFFF),
-        onPrimary: Color(0xFF000000),
+        primary: Color(0xFFD4D4D8), // Soft zinc-white (comfortable on OLED)
+        onPrimary: Color(0xFF09090B),
         secondary: Color(0xFF22C55E),
         onSecondary: Color(0xFF000000),
         surface: carbon,
-        onSurface: Color(0xFFFFFFFF),
-        surfaceContainerHighest: Color(0xFF1C1C1C),
+        onSurface: Color(0xFFE4E4E7),
+        surfaceContainerHighest: Color(0xFF1C1C20),
         outlineVariant: border,
         error: Color(0xFFEF4444),
       ),
       appBarTheme: const AppBarTheme(
         backgroundColor: oledBg,
-        foregroundColor: Color(0xFFFFFFFF),
+        foregroundColor: Color(0xFFE4E4E7),
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
@@ -88,10 +98,10 @@ class _MuseBoxAppState extends State<MuseBoxApp> with WidgetsBindingObserver {
           side: const BorderSide(color: border),
         ),
       ),
-      dividerColor: const Color(0xFF222222),
+      dividerColor: border,
       snackBarTheme: SnackBarThemeData(
-        backgroundColor: const Color(0xFF1F1F1F),
-        contentTextStyle: const TextStyle(color: Colors.white),
+        backgroundColor: const Color(0xFF1F1F24),
+        contentTextStyle: const TextStyle(color: Color(0xFFE4E4E7)),
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
@@ -104,7 +114,7 @@ class _MuseBoxAppState extends State<MuseBoxApp> with WidgetsBindingObserver {
       brightness: Brightness.light,
       scaffoldBackgroundColor: const Color(0xFFF8FAFC),
       colorScheme: const ColorScheme.light(
-        primary: Color(0xFF0F172A),
+        primary: Color(0xFF18181B),
         onPrimary: Color(0xFFFFFFFF),
         secondary: Color(0xFF16A34A),
         onSecondary: Color(0xFFFFFFFF),
@@ -166,7 +176,7 @@ class _SplashScreen extends StatelessWidget {
               const Text(
                 'MUSEBOX',
                 style: TextStyle(
-                  color: Colors.white,
+                  color: Color(0xFFE4E4E7),
                   fontSize: 22,
                   fontWeight: FontWeight.w800,
                   letterSpacing: 1.2,
@@ -175,7 +185,7 @@ class _SplashScreen extends StatelessWidget {
               const SizedBox(height: 6),
               const Text(
                 'Command hub multi-agen ringan',
-                style: TextStyle(color: Color(0xFF737373), fontSize: 12.5),
+                style: TextStyle(color: Color(0xFF71717A), fontSize: 12.5),
               ),
               const Spacer(),
               SizedBox(
@@ -184,15 +194,15 @@ class _SplashScreen extends StatelessWidget {
                   borderRadius: BorderRadius.circular(99),
                   child: const LinearProgressIndicator(
                     minHeight: 3,
-                    backgroundColor: Color(0xFF1C1C1C),
-                    color: Colors.white,
+                    backgroundColor: Color(0xFF1C1C20),
+                    color: Color(0xFFD4D4D8),
                   ),
                 ),
               ),
               const SizedBox(height: 12),
               const Text(
                 'Menyambungkan ke server...',
-                style: TextStyle(color: Color(0xFF737373), fontSize: 11.5),
+                style: TextStyle(color: Color(0xFF71717A), fontSize: 11.5),
               ),
               const SizedBox(height: 36),
             ],

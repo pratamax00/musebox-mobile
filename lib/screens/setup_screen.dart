@@ -220,8 +220,8 @@ class _SetupScreenState extends State<SetupScreen> {
                         FilledButton(
                           onPressed: _busy ? null : _submit,
                           style: FilledButton.styleFrom(
-                            backgroundColor: isDark ? Colors.white : const Color(0xFF0F172A),
-                            foregroundColor: isDark ? Colors.black : Colors.white,
+                            backgroundColor: isDark ? const Color(0xFFD4D4D8) : const Color(0xFF18181B),
+                            foregroundColor: isDark ? const Color(0xFF09090B) : Colors.white,
                             minimumSize: const Size.fromHeight(48),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12),
@@ -361,7 +361,7 @@ class _SegBtn extends StatelessWidget {
         duration: const Duration(milliseconds: 160),
         padding: const EdgeInsets.symmetric(vertical: 9),
         decoration: BoxDecoration(
-          color: active ? (isDark ? Colors.white : const Color(0xFF0F172A)) : Colors.transparent,
+          color: active ? (isDark ? const Color(0xFF27272A) : const Color(0xFF18181B)) : Colors.transparent,
           borderRadius: BorderRadius.circular(9),
         ),
         alignment: Alignment.center,
@@ -371,7 +371,7 @@ class _SegBtn extends StatelessWidget {
             fontSize: 12.5,
             fontWeight: active ? FontWeight.w800 : FontWeight.w600,
             color: active
-                ? (isDark ? Colors.black : Colors.white)
+                ? const Color(0xFFF4F4F5)
                 : (isDark ? const Color(0xFF8E8E93) : const Color(0xFF64748B)),
           ),
         ),

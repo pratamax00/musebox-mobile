@@ -9,18 +9,35 @@ import 'models.dart';
 
 enum ConnectionPhase { connected, reconnecting, offline }
 
+class ReleaseUpdateInfo {
+  final String latestTag;
+  final String htmlUrl;
+  final String? apkDownloadUrl;
+  final bool hasUpdate;
+
+  const ReleaseUpdateInfo({
+    required this.latestTag,
+    required this.htmlUrl,
+    required this.apkDownloadUrl,
+    required this.hasUpdate,
+  });
+}
+
 class MuseBoxClient extends ChangeNotifier {
-  static const String appVersion = '1.3.0';
+  static const String appVersion = '1.4.0';
 
   String baseUrl = '';
   String apiToken = '';
-  bool isDark = true; // True AMOLED OLED Monochrome default
+  bool isDark = true;
   bool autoDeltaSync = true;
   bool hapticEnabled = true;
   List<String> savedServerUrls = [];
 
   ConnectionPhase connectionPhase = ConnectionPhase.offline;
   int? lastLatencyMs;
+  bool isRefreshing = false;
+  ReleaseUpdateInfo? availableUpdate;
+  bool updateBannerDismissed = false;
 
   String ownerName = 'Owner';
   String ownerRole = 'Admin';
@@ -46,7 +63,6 @@ class MuseBoxClient extends ChangeNotifier {
   Timer? _reconnectTimer;
   Timer? _draftSaveTimer;
   int _reconnectAttempt = 0;
-  bool _refreshInFlight = false;
   String? activeRoomId;
 
   bool get isConfigured => baseUrl.isNotEmpty && apiToken.isNotEmpty;
@@ -72,6 +88,11 @@ class MuseBoxClient extends ChangeNotifier {
     if (hapticEnabled) HapticFeedback.mediumImpact();
   }
 
+  void dismissUpdateBanner() {
+    updateBannerDismissed = true;
+    notifyListeners();
+  }
+
   Future<void> loadSavedConfig() async {
     final prefs = await SharedPreferences.getInstance();
     baseUrl = prefs.getString('mbx_url') ?? '';
@@ -84,7 +105,6 @@ class MuseBoxClient extends ChangeNotifier {
       savedServerUrls = [baseUrl, ...savedServerUrls];
     }
 
-    // Instant 0ms cold-start cache restore
     final cachedRooms = prefs.getString('mbx_cache_rooms');
     if (cachedRooms != null && cachedRooms.isNotEmpty) {
       try {
@@ -166,7 +186,23 @@ class MuseBoxClient extends ChangeNotifier {
     await refreshAll();
   }
 
-  Future<({String latestTag, String htmlUrl, bool hasUpdate})> checkLatestRelease() async {
+  bool _isNewerVersion(String latest, String current) {
+    final l = latest.replaceFirst(RegExp(r'^v'), '').split('.').map((e) => int.tryParse(e) ?? 0).toList();
+    final c = current.replaceFirst(RegExp(r'^v'), '').split('.').map((e) => int.tryParse(e) ?? 0).toList();
+    while (l.length < 3) {
+      l.add(0);
+    }
+    while (c.length < 3) {
+      c.add(0);
+    }
+    for (int i = 0; i < 3; i++) {
+      if (l[i] > c[i]) return true;
+      if (l[i] < c[i]) return false;
+    }
+    return false;
+  }
+
+  Future<ReleaseUpdateInfo> checkLatestRelease({bool silent = false}) async {
     final res = await http
         .get(
           Uri.parse('https://api.github.com/repos/pratamax00/musebox-mobile/releases/latest'),
@@ -174,11 +210,15 @@ class MuseBoxClient extends ChangeNotifier {
         )
         .timeout(const Duration(seconds: 10));
     if (res.statusCode == 404) {
-      return (
+      const info = ReleaseUpdateInfo(
         latestTag: 'v$appVersion',
         htmlUrl: 'https://github.com/pratamax00/musebox-mobile/releases',
+        apkDownloadUrl: null,
         hasUpdate: false,
       );
+      availableUpdate = info;
+      if (!silent) notifyListeners();
+      return info;
     }
     if (res.statusCode != 200) {
       throw Exception('Gagal memeriksa pembaruan (HTTP ${res.statusCode})');
@@ -187,8 +227,56 @@ class MuseBoxClient extends ChangeNotifier {
     final tag = data['tag_name']?.toString() ?? 'v$appVersion';
     final url = data['html_url']?.toString() ??
         'https://github.com/pratamax00/musebox-mobile/releases';
-    final normalized = tag.replaceFirst(RegExp(r'^v'), '');
-    return (latestTag: tag, htmlUrl: url, hasUpdate: normalized != appVersion);
+    String? apkUrl;
+    if (data['assets'] is List) {
+      for (final a in data['assets'] as List) {
+        if (a is Map && a['name']?.toString().endsWith('.apk') == true) {
+          apkUrl = a['browser_download_url']?.toString();
+          break;
+        }
+      }
+    }
+    final info = ReleaseUpdateInfo(
+      latestTag: tag,
+      htmlUrl: url,
+      apkDownloadUrl: apkUrl,
+      hasUpdate: _isNewerVersion(tag, appVersion),
+    );
+    availableUpdate = info;
+    if (info.hasUpdate) updateBannerDismissed = false;
+    notifyListeners();
+    return info;
+  }
+
+  Future<void> updateProfile(String displayName, String roleLabel) async {
+    await request('PATCH', '/auth/profile', body: {
+      'display_name': displayName.trim(),
+      'role_label': roleLabel.trim(),
+    });
+    ownerName = displayName.trim();
+    ownerRole = roleLabel.trim();
+    notifyListeners();
+  }
+
+  Future<void> createVaultItem({
+    required String title,
+    required String category,
+    required String content,
+    List<String> targetTags = const [],
+  }) async {
+    await request('POST', '/vault', body: {
+      'title': title.trim(),
+      'category': category,
+      'content': content.trim(),
+      'target_tags': targetTags,
+    });
+    await refreshAll();
+  }
+
+  Future<void> deleteVaultItem(String id) async {
+    await request('DELETE', '/vault/$id');
+    vaultItems.removeWhere((v) => v.id == id);
+    notifyListeners();
   }
 
   Future<void> updateServerUrl(String newUrl) async {
@@ -221,7 +309,6 @@ class MuseBoxClient extends ChangeNotifier {
         if (apiToken.isNotEmpty) 'Authorization': 'Bearer $apiToken',
       };
 
-  /// Connects using an existing `mbx_...` API Token.
   Future<void> connectWithToken(String url, String token) async {
     final clean = _cleanBase(url);
     final t = token.trim();
@@ -249,7 +336,6 @@ class MuseBoxClient extends ChangeNotifier {
     connectWs(resetBackoff: true);
   }
 
-  /// Connects using username & password, then automatically mints a dedicated mobile Bearer token.
   Future<void> connectWithCredentials(String url, String username, String password) async {
     final clean = _cleanBase(url);
     if (clean.isEmpty) throw Exception('URL server wajib diisi');
@@ -343,8 +429,9 @@ class MuseBoxClient extends ChangeNotifier {
   }
 
   Future<void> refreshAll() async {
-    if (!isConfigured || _refreshInFlight) return;
-    _refreshInFlight = true;
+    if (!isConfigured || isRefreshing) return;
+    isRefreshing = true;
+    notifyListeners();
     try {
       final results = await Future.wait([
         request('GET', '/accounts').catchError((_) => null),
@@ -399,9 +486,9 @@ class MuseBoxClient extends ChangeNotifier {
           }
         }
       }
-      notifyListeners();
     } finally {
-      _refreshInFlight = false;
+      isRefreshing = false;
+      notifyListeners();
     }
   }
 

@@ -10,7 +10,7 @@ Color _parseHex(String hex) {
     final val = int.tryParse('FF$clean', radix: 16);
     if (val != null) return Color(val);
   }
-  return const Color(0xFF22C55E);
+  return const Color(0xFF38BDF8);
 }
 
 class ChatRoomScreen extends StatefulWidget {
@@ -37,6 +37,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
   StreamSubscription<Map<String, dynamic>>? _sub;
   Timer? _deltaTimer;
   bool _loading = true;
+  bool _syncing = false;
   bool _sending = false;
   bool _showScrollDown = false;
   String? _lastCreatedAtRaw;
@@ -156,7 +157,10 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
   }
 
   Future<void> _loadInitial() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = _messages.isEmpty;
+      _syncing = true;
+    });
     try {
       final msgs = await widget.client.fetchMessages(widget.room.id);
       if (!mounted) return;
@@ -168,12 +172,18 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
           if (m.createdAtRaw.isNotEmpty) _lastCreatedAtRaw = m.createdAtRaw;
         }
       }
-      setState(() => _loading = false);
+      setState(() {
+        _loading = false;
+        _syncing = false;
+      });
       _scrollToBottom(animated: false);
       await _syncDelta();
     } catch (e) {
       if (!mounted) return;
-      setState(() => _loading = false);
+      setState(() {
+        _loading = false;
+        _syncing = false;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Gagal memuat pesan: $e')),
       );
@@ -338,7 +348,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
       isScrollControlled: true,
       showDragHandle: true,
       backgroundColor: Theme.of(context).brightness == Brightness.dark
-          ? const Color(0xFF141414)
+          ? const Color(0xFF121215)
           : Colors.white,
       builder: (ctx) => SafeArea(
         child: Padding(
@@ -500,8 +510,8 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
         final roomTags = members.expand((a) => a.tags).toSet().toList()..sort();
         final theme = Theme.of(context);
         final isDark = theme.brightness == Brightness.dark;
-        final topBg = isDark ? const Color(0xFF0A0A0A) : Colors.white;
-        final topBorder = isDark ? const Color(0xFF1F1F1F) : const Color(0xFFE2E8F0);
+        final topBg = isDark ? const Color(0xFF0A0A0C) : Colors.white;
+        final topBorder = isDark ? const Color(0xFF1F1F24) : const Color(0xFFE2E8F0);
 
         final singleAgentSelected = _selectedMsgIds.length == 1 &&
             _messages.any((m) => m.id == _selectedMsgIds.first && m.senderAccountId != null);
@@ -516,7 +526,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
           child: Scaffold(
             appBar: _isSelecting
                 ? AppBar(
-                    backgroundColor: isDark ? const Color(0xFF141414) : const Color(0xFFF1F5F9),
+                    backgroundColor: isDark ? const Color(0xFF18181B) : const Color(0xFFF1F5F9),
                     leading: IconButton(
                       icon: const Icon(Icons.close_rounded),
                       onPressed: () => setState(() => _selectedMsgIds.clear()),
@@ -547,8 +557,14 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
                 : AppBar(
                     backgroundColor: topBg,
                     bottom: PreferredSize(
-                      preferredSize: const Size.fromHeight(1),
-                      child: Container(height: 1, color: topBorder),
+                      preferredSize: const Size.fromHeight(2),
+                      child: _syncing
+                          ? const LinearProgressIndicator(
+                              minHeight: 2,
+                              backgroundColor: Colors.transparent,
+                              color: Color(0xFF22C55E),
+                            )
+                          : Container(height: 1, color: topBorder),
                     ),
                     titleSpacing: 0,
                     title: InkWell(
@@ -617,8 +633,8 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
                           ),
                         ),
                       IconButton(
-                        icon: const Icon(Icons.more_vert_rounded),
-                        tooltip: 'Info Ruang & Anggota',
+                        icon: const Icon(Icons.group_outlined),
+                        tooltip: 'Anggota & Info Ruang',
                         onPressed: _showRoomInfoSheet,
                       ),
                     ],
@@ -667,7 +683,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
                                     physics: const AlwaysScrollableScrollPhysics(
                                       parent: BouncingScrollPhysics(),
                                     ),
-                                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 16),
+                                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 16),
                                     itemCount: _messages.length,
                                     itemBuilder: (context, idx) {
                                       final m = _messages[idx];
@@ -693,8 +709,8 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
                           right: 14,
                           bottom: 12,
                           child: FloatingActionButton.small(
-                            backgroundColor: isDark ? const Color(0xFF1F1F1F) : Colors.white,
-                            foregroundColor: isDark ? Colors.white : Colors.black,
+                            backgroundColor: isDark ? const Color(0xFF27272A) : Colors.white,
+                            foregroundColor: isDark ? const Color(0xFFE4E4E7) : Colors.black,
                             onPressed: () => _scrollToBottom(),
                             child: const Icon(Icons.keyboard_arrow_down_rounded),
                           ),
@@ -714,7 +730,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
   }
 
   Widget _buildSkeletonList(bool isDark) {
-    final bg = isDark ? const Color(0xFF141414) : const Color(0xFFE2E8F0);
+    final bg = isDark ? const Color(0xFF141418) : const Color(0xFFE2E8F0);
     return ListView.builder(
       padding: const EdgeInsets.all(16),
       itemCount: 5,
@@ -738,14 +754,14 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
 
   Widget _buildDateDivider(String label, bool isDark) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10),
+      padding: const EdgeInsets.symmetric(vertical: 12),
       child: Center(
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF141414) : const Color(0xFFE2E8F0),
+            color: isDark ? const Color(0xFF141418) : const Color(0xFFE2E8F0),
             borderRadius: BorderRadius.circular(99),
-            border: isDark ? Border.all(color: const Color(0xFF222222)) : null,
+            border: isDark ? Border.all(color: const Color(0xFF232329)) : null,
           ),
           child: Text(
             label,
@@ -775,7 +791,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF141414) : const Color(0xFFF1F5F9),
+              color: isDark ? const Color(0xFF121215) : const Color(0xFFF1F5F9),
               borderRadius: BorderRadius.circular(10),
             ),
             child: Text(
@@ -791,18 +807,27 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
       );
     }
 
+    // Soft, eye-friendly OLED contrast:
+    // Human bubble: Elevated Graphite (#242429) — zero harsh white glare!
+    // Agent bubble: Deep Carbon (#121215) with colored avatar + crisp header divider
+    final accColor = acc != null ? _parseHex(acc.color) : const Color(0xFF38BDF8);
     final bubbleBg = isHuman
-        ? (isDark ? const Color(0xFFFFFFFF) : const Color(0xFF0F172A))
-        : (isDark ? const Color(0xFF141414) : Colors.white);
-    final textColor = isHuman
-        ? (isDark ? const Color(0xFF000000) : Colors.white)
-        : (isDark ? const Color(0xFFE5E5E5) : const Color(0xFF0F172A));
-    final nameColor = isHuman
-        ? (isDark ? const Color(0xFF525252) : Colors.white.withValues(alpha: 0.85))
-        : (isDark ? Colors.white : const Color(0xFF0F172A));
+        ? (isDark ? const Color(0xFF242429) : const Color(0xFF18181B))
+        : (isDark ? const Color(0xFF121215) : Colors.white);
+    final bubbleBorder = isSelected
+        ? const Color(0xFF22C55E)
+        : (isHuman
+            ? (isDark ? const Color(0xFF383842) : const Color(0xFF27272A))
+            : (isDark ? const Color(0xFF232329) : const Color(0xFFE2E8F0)));
+    final bodyColor = isHuman
+        ? const Color(0xFFF4F4F5)
+        : (isDark ? const Color(0xFFE4E4E7) : const Color(0xFF0F172A));
+    final dividerCol = isHuman
+        ? Colors.white.withValues(alpha: 0.08)
+        : (isDark ? const Color(0xFF222228) : const Color(0xFFF1F5F9));
     final timeColor = isHuman
-        ? (isDark ? const Color(0xFF737373) : Colors.white.withValues(alpha: 0.65))
-        : const Color(0xFF737373);
+        ? const Color(0xFF8E8E93)
+        : (isDark ? const Color(0xFF71717A) : const Color(0xFF94A3B8));
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -814,17 +839,15 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
       child: Container(
         width: double.infinity,
         color: isSelected
-            ? (isDark
-                ? Colors.white.withValues(alpha: 0.10)
-                : const Color(0xFF0F172A).withValues(alpha: 0.08))
+            ? const Color(0xFF22C55E).withValues(alpha: 0.10)
             : Colors.transparent,
         padding: const EdgeInsets.symmetric(vertical: 2),
         child: Align(
           alignment: isHuman ? Alignment.centerRight : Alignment.centerLeft,
           child: Container(
-            constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.84),
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.fromLTRB(13, 10, 13, 8),
+            constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.86),
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.fromLTRB(13, 10, 13, 9),
             decoration: BoxDecoration(
               color: bubbleBg,
               borderRadius: BorderRadius.only(
@@ -833,34 +856,73 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
                 bottomLeft: Radius.circular(isHuman ? 16 : 4),
                 bottomRight: Radius.circular(isHuman ? 4 : 16),
               ),
-              border: isSelected
-                  ? Border.all(color: const Color(0xFF22C55E), width: 1.5)
-                  : (isHuman
-                      ? null
-                      : Border.all(
-                          color: isDark ? const Color(0xFF262626) : const Color(0xFFE2E8F0),
-                        )),
+              border: Border.all(
+                color: bubbleBorder,
+                width: isSelected ? 1.5 : 1,
+              ),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                // Clear, unmistakable Sender Header Row
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    if (!isHuman) ...[
+                      Container(
+                        width: 22,
+                        height: 22,
+                        margin: const EdgeInsets.only(right: 8),
+                        decoration: BoxDecoration(
+                          color: accColor.withValues(alpha: 0.18),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          acc != null && acc.displayName.isNotEmpty
+                              ? acc.displayName[0].toUpperCase()
+                              : 'A',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: accColor,
+                          ),
+                        ),
+                      ),
+                    ],
                     Flexible(
                       child: Text(
                         isHuman
-                            ? '${widget.client.ownerName}${widget.client.ownerRole.isNotEmpty ? ' • ${widget.client.ownerRole}' : ''}'
+                            ? widget.client.ownerName
                             : (acc?.displayName ?? 'Agen'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w800,
-                          color: nameColor,
+                          letterSpacing: 0.1,
+                          color: isHuman ? const Color(0xFFA1A1AA) : accColor,
                         ),
                       ),
                     ),
+                    if (isHuman && widget.client.ownerRole.isNotEmpty) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Text(
+                          widget.client.ownerRole,
+                          style: const TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFFD4D4D8),
+                          ),
+                        ),
+                      ),
+                    ],
                     if (isLead) ...[
                       const SizedBox(width: 6),
                       Container(
@@ -893,12 +955,10 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
                     ],
                     if (isBookmarked) ...[
                       const SizedBox(width: 5),
-                      Icon(
+                      const Icon(
                         Icons.bookmark_rounded,
                         size: 13,
-                        color: isHuman
-                            ? (isDark ? Colors.black : Colors.white)
-                            : const Color(0xFFF59E0B),
+                        color: Color(0xFFF59E0B),
                       ),
                     ],
                   ],
@@ -910,33 +970,38 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
                     runSpacing: 3,
                     children: acc.tags.take(3).map((t) {
                       return Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
                         decoration: BoxDecoration(
-                          color: isDark ? const Color(0xFF1F1F1F) : const Color(0xFFF1F5F9),
-                          borderRadius: BorderRadius.circular(6),
+                          color: isDark ? const Color(0xFF1C1C21) : const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(5),
                         ),
                         child: Text(
                           '#$t',
                           style: TextStyle(
                             fontSize: 9.5,
                             fontWeight: FontWeight.w600,
-                            color: isDark ? const Color(0xFFD4D4D4) : const Color(0xFF334155),
+                            color: isDark ? const Color(0xFFA1A1AA) : const Color(0xFF475569),
                           ),
                         ),
                       );
                     }).toList(),
                   ),
                 ],
-                const SizedBox(height: 6),
+                // Hairline visual separator so Sender Header & Message Body are 100% distinct
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 7),
+                  child: Container(height: 1, color: dividerCol),
+                ),
+                // Message Body
                 Text(
                   m.content,
                   style: TextStyle(
-                    fontSize: 13.5,
-                    height: 1.42,
-                    color: textColor,
+                    fontSize: 14.5,
+                    height: 1.48,
+                    color: bodyColor,
                   ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 6),
                 Align(
                   alignment: Alignment.centerRight,
                   child: Text(
@@ -970,10 +1035,13 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
       ),
       child: Row(
         children: [
-          Container(
-            width: 7,
-            height: 7,
-            decoration: const BoxDecoration(color: Color(0xFF22C55E), shape: BoxShape.circle),
+          const SizedBox(
+            width: 12,
+            height: 12,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: Color(0xFF22C55E),
+            ),
           ),
           const SizedBox(width: 9),
           Expanded(
@@ -994,9 +1062,9 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
   }
 
   Widget _buildQuickChipsBar(List<AccountItem> members, List<String> tags, bool isDark) {
-    final barBg = isDark ? const Color(0xFF0A0A0A) : Colors.white;
-    final chipBg = isDark ? const Color(0xFF141414) : const Color(0xFFF1F5F9);
-    final borderCol = isDark ? const Color(0xFF242424) : const Color(0xFFE2E8F0);
+    final barBg = isDark ? const Color(0xFF0A0A0C) : Colors.white;
+    final chipBg = isDark ? const Color(0xFF16161A) : const Color(0xFFF1F5F9);
+    final borderCol = isDark ? const Color(0xFF26262C) : const Color(0xFFE2E8F0);
 
     final chips = <({String label, String token, bool bold})>[
       (label: '@all', token: '@all', bold: true),
@@ -1032,8 +1100,8 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
                   fontSize: 11,
                   fontWeight: item.bold ? FontWeight.w800 : FontWeight.w600,
                   color: item.bold
-                      ? (isDark ? Colors.white : const Color(0xFF0F172A))
-                      : (isDark ? const Color(0xFFD4D4D4) : const Color(0xFF475569)),
+                      ? (isDark ? const Color(0xFFE4E4E7) : const Color(0xFF0F172A))
+                      : (isDark ? const Color(0xFFA1A1AA) : const Color(0xFF475569)),
                 ),
               ),
             ),
@@ -1044,10 +1112,10 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
   }
 
   Widget _buildComposer(bool isDark) {
-    final barBg = isDark ? const Color(0xFF0A0A0A) : Colors.white;
-    final topBorder = isDark ? const Color(0xFF1F1F1F) : const Color(0xFFE2E8F0);
-    final inputBg = isDark ? const Color(0xFF141414) : const Color(0xFFF3F4F6);
-    final inputBorder = isDark ? const Color(0xFF262626) : const Color(0xFFE2E8F0);
+    final barBg = isDark ? const Color(0xFF0A0A0C) : Colors.white;
+    final topBorder = isDark ? const Color(0xFF1F1F24) : const Color(0xFFE2E8F0);
+    final inputBg = isDark ? const Color(0xFF141418) : const Color(0xFFF3F4F6);
+    final inputBorder = isDark ? const Color(0xFF27272E) : const Color(0xFFE2E8F0);
 
     return Container(
       decoration: BoxDecoration(
@@ -1074,10 +1142,10 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
                     minLines: 1,
                     maxLines: 5,
                     textInputAction: TextInputAction.newline,
-                    style: const TextStyle(fontSize: 13.5),
+                    style: const TextStyle(fontSize: 14),
                     decoration: const InputDecoration(
                       hintText: 'Tulis pesan, @mention, atau #tag...',
-                      hintStyle: TextStyle(color: Color(0xFF737373), fontSize: 13.5),
+                      hintStyle: TextStyle(color: Color(0xFF71717A), fontSize: 14),
                       border: InputBorder.none,
                       isDense: true,
                       contentPadding: EdgeInsets.symmetric(vertical: 8),
@@ -1088,7 +1156,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
                 Padding(
                   padding: const EdgeInsets.only(bottom: 1),
                   child: Material(
-                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                    color: isDark ? const Color(0xFFD4D4D8) : const Color(0xFF18181B),
                     shape: const CircleBorder(),
                     child: InkWell(
                       customBorder: const CircleBorder(),
@@ -1109,7 +1177,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
                               : Icon(
                                   Icons.send_rounded,
                                   size: 17,
-                                  color: isDark ? Colors.black : Colors.white,
+                                  color: isDark ? const Color(0xFF09090B) : Colors.white,
                                 ),
                         ),
                       ),
