@@ -6,11 +6,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:web_socket_channel/io.dart';
 import 'models.dart';
 
+enum ConnectionPhase { connected, reconnecting, offline }
+
 class MuseBoxClient extends ChangeNotifier {
   String baseUrl = '';
   String apiToken = '';
   bool isDark = true; // True AMOLED OLED Monochrome default
-  bool wsConnected = false;
+  ConnectionPhase connectionPhase = ConnectionPhase.offline;
+  int? lastLatencyMs;
 
   String ownerName = 'Owner';
   String ownerRole = 'Admin';
@@ -32,10 +35,15 @@ class MuseBoxClient extends ChangeNotifier {
   Stream<Map<String, dynamic>> get events => _eventStream.stream;
 
   IOWebSocketChannel? _ws;
+  StreamSubscription? _wsSub;
   Timer? _reconnectTimer;
+  Timer? _draftSaveTimer;
+  int _reconnectAttempt = 0;
+  bool _refreshInFlight = false;
   String? activeRoomId;
 
   bool get isConfigured => baseUrl.isNotEmpty && apiToken.isNotEmpty;
+  bool get wsConnected => connectionPhase == ConnectionPhase.connected;
 
   int get activeAgentCount {
     int count = 0;
@@ -50,7 +58,49 @@ class MuseBoxClient extends ChangeNotifier {
     baseUrl = prefs.getString('mbx_url') ?? '';
     apiToken = prefs.getString('mbx_token') ?? '';
     isDark = prefs.getBool('mbx_dark') ?? true;
+
+    // Instant 0ms cold-start cache restore
+    final cachedRooms = prefs.getString('mbx_cache_rooms');
+    if (cachedRooms != null && cachedRooms.isNotEmpty) {
+      try {
+        final list = jsonDecode(cachedRooms) as List;
+        rooms = list.map((e) => RoomItem.fromJson(e as Map<String, dynamic>)).toList();
+      } catch (_) {}
+    }
+    final cachedAccs = prefs.getString('mbx_cache_accounts');
+    if (cachedAccs != null && cachedAccs.isNotEmpty) {
+      try {
+        final list = jsonDecode(cachedAccs) as List;
+        accounts = list.map((e) => AccountItem.fromJson(e as Map<String, dynamic>)).toList();
+      } catch (_) {}
+    }
+    final cachedDrafts = prefs.getString('mbx_drafts');
+    if (cachedDrafts != null && cachedDrafts.isNotEmpty) {
+      try {
+        final map = jsonDecode(cachedDrafts) as Map<String, dynamic>;
+        for (final entry in map.entries) {
+          if (entry.value is String && (entry.value as String).isNotEmpty) {
+            roomDrafts[entry.key] = entry.value as String;
+          }
+        }
+      } catch (_) {}
+    }
     notifyListeners();
+  }
+
+  void setRoomDraft(String roomId, String text) {
+    if (text.isEmpty) {
+      roomDrafts.remove(roomId);
+    } else {
+      roomDrafts[roomId] = text;
+    }
+    _draftSaveTimer?.cancel();
+    _draftSaveTimer = Timer(const Duration(milliseconds: 500), () async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('mbx_drafts', jsonEncode(roomDrafts));
+      } catch (_) {}
+    });
   }
 
   Future<void> toggleTheme() async {
@@ -63,20 +113,23 @@ class MuseBoxClient extends ChangeNotifier {
   Future<void> updateServerUrl(String newUrl) async {
     final clean = _cleanBase(newUrl);
     if (clean.isEmpty) throw Exception('URL server tidak boleh kosong');
+    final sw = Stopwatch()..start();
     final res = await http
         .get(
           Uri.parse('$clean/api/v1/auth/profile'),
           headers: {'Authorization': 'Bearer $apiToken'},
         )
         .timeout(const Duration(seconds: 10));
+    sw.stop();
     if (res.statusCode != 200) {
       throw Exception('Server tidak merespons atau token ditolak (HTTP ${res.statusCode})');
     }
+    lastLatencyMs = sw.elapsedMilliseconds;
     baseUrl = clean;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('mbx_url', baseUrl);
     await refreshAll();
-    connectWs();
+    connectWs(resetBackoff: true);
   }
 
   String _cleanBase(String raw) => raw.trim().replaceAll(RegExp(r'/+$'), '');
@@ -92,22 +145,25 @@ class MuseBoxClient extends ChangeNotifier {
     final t = token.trim();
     if (clean.isEmpty) throw Exception('URL server wajib diisi');
     if (t.isEmpty) throw Exception('API Token wajib diisi');
+    final sw = Stopwatch()..start();
     final res = await http
         .get(
           Uri.parse('$clean/api/v1/auth/profile'),
           headers: {'Authorization': 'Bearer $t'},
         )
         .timeout(const Duration(seconds: 10));
+    sw.stop();
     if (res.statusCode != 200) {
       throw Exception('Token ditolak (HTTP ${res.statusCode})');
     }
+    lastLatencyMs = sw.elapsedMilliseconds;
     baseUrl = clean;
     apiToken = t;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('mbx_url', baseUrl);
     await prefs.setString('mbx_token', apiToken);
     await refreshAll();
-    connectWs();
+    connectWs(resetBackoff: true);
   }
 
   /// Connects using username & password, then automatically mints a dedicated mobile Bearer token.
@@ -163,11 +219,15 @@ class MuseBoxClient extends ChangeNotifier {
     roomDrafts.clear();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('mbx_token');
+    await prefs.remove('mbx_cache_rooms');
+    await prefs.remove('mbx_cache_accounts');
+    await prefs.remove('mbx_drafts');
     notifyListeners();
   }
 
   Future<dynamic> request(String method, String path, {Map<String, dynamic>? body}) async {
     final uri = Uri.parse('$baseUrl/api/v1$path');
+    final sw = Stopwatch()..start();
     late http.Response res;
     if (method == 'GET') {
       res = await http.get(uri, headers: _headers).timeout(const Duration(seconds: 15));
@@ -184,6 +244,10 @@ class MuseBoxClient extends ChangeNotifier {
     } else {
       throw Exception('Unsupported method $method');
     }
+    sw.stop();
+    if (res.statusCode < 400) {
+      lastLatencyMs = sw.elapsedMilliseconds;
+    }
     if (res.statusCode == 204 || res.body.isEmpty) return null;
     final decoded = jsonDecode(res.body);
     if (res.statusCode >= 400) {
@@ -196,44 +260,71 @@ class MuseBoxClient extends ChangeNotifier {
   }
 
   Future<void> refreshAll() async {
-    if (!isConfigured) return;
-    final results = await Future.wait([
-      request('GET', '/accounts').catchError((_) => []),
-      request('GET', '/rooms').catchError((_) => []),
-      request('GET', '/vault').catchError((_) => []),
-      request('GET', '/media').catchError((_) => []),
-      request('GET', '/bookmarks').catchError((_) => []),
-      request('GET', '/auth/profile').catchError((_) => null),
-      request('GET', '/dashboard').catchError((_) => null),
-    ]);
+    if (!isConfigured || _refreshInFlight) return;
+    _refreshInFlight = true;
+    try {
+      final results = await Future.wait([
+        request('GET', '/accounts').catchError((_) => null),
+        request('GET', '/rooms').catchError((_) => null),
+        request('GET', '/vault').catchError((_) => null),
+        request('GET', '/media').catchError((_) => null),
+        request('GET', '/bookmarks').catchError((_) => null),
+        request('GET', '/auth/profile').catchError((_) => null),
+        request('GET', '/dashboard').catchError((_) => null),
+      ]);
 
-    accounts = (results[0] as List).map((e) => AccountItem.fromJson(e)).toList();
-    rooms = (results[1] as List).map((e) => RoomItem.fromJson(e)).toList();
-    vaultItems = (results[2] as List).map((e) => VaultItem.fromJson(e)).toList();
-    mediaAssets = (results[3] as List).map((e) => MediaAssetItem.fromJson(e)).toList();
-    bookmarks = (results[4] as List).map((e) => BookmarkItem.fromJson(e)).toList();
+      final prefs = await SharedPreferences.getInstance();
 
-    final prof = results[5];
-    if (prof is Map<String, dynamic>) {
-      ownerName = prof['display_name']?.toString() ?? ownerName;
-      ownerRole = prof['role_label']?.toString() ?? ownerRole;
-    }
-    final dash = results[6];
-    if (dash is Map<String, dynamic> && dash['recent_rooms'] is List) {
-      for (final r in dash['recent_rooms'] as List) {
-        final rid = r['id']?.toString();
-        final ts = DateTime.tryParse(r['last_activity_at']?.toString() ?? '');
-        if (rid != null && ts != null) {
-          roomLastActivity[rid] = ts;
+      if (results[0] is List) {
+        final rawAccs = results[0] as List;
+        accounts = rawAccs.map((e) => AccountItem.fromJson(e as Map<String, dynamic>)).toList();
+        await prefs.setString('mbx_cache_accounts', jsonEncode(rawAccs));
+      }
+      if (results[1] is List) {
+        final rawRooms = results[1] as List;
+        rooms = rawRooms.map((e) => RoomItem.fromJson(e as Map<String, dynamic>)).toList();
+        await prefs.setString('mbx_cache_rooms', jsonEncode(rawRooms));
+      }
+      if (results[2] is List) {
+        vaultItems = (results[2] as List)
+            .map((e) => VaultItem.fromJson(e as Map<String, dynamic>))
+            .toList();
+      }
+      if (results[3] is List) {
+        mediaAssets = (results[3] as List)
+            .map((e) => MediaAssetItem.fromJson(e as Map<String, dynamic>))
+            .toList();
+      }
+      if (results[4] is List) {
+        bookmarks = (results[4] as List)
+            .map((e) => BookmarkItem.fromJson(e as Map<String, dynamic>))
+            .toList();
+      }
+
+      final prof = results[5];
+      if (prof is Map<String, dynamic>) {
+        ownerName = prof['display_name']?.toString() ?? ownerName;
+        ownerRole = prof['role_label']?.toString() ?? ownerRole;
+      }
+      final dash = results[6];
+      if (dash is Map<String, dynamic> && dash['recent_rooms'] is List) {
+        for (final r in dash['recent_rooms'] as List) {
+          final rid = r['id']?.toString();
+          final ts = DateTime.tryParse(r['last_activity_at']?.toString() ?? '');
+          if (rid != null && ts != null) {
+            roomLastActivity[rid] = ts;
+          }
         }
       }
+      notifyListeners();
+    } finally {
+      _refreshInFlight = false;
     }
-    notifyListeners();
   }
 
   Future<List<MessageItem>> fetchMessages(String roomId) async {
     final data = await request('GET', '/rooms/$roomId/messages');
-    return (data as List).map((e) => MessageItem.fromJson(e)).toList();
+    return (data as List).map((e) => MessageItem.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   Future<({List<MessageItem> messages, List<AgentActivity> activities})> syncRoomDelta(
@@ -245,10 +336,10 @@ class MuseBoxClient extends ChangeNotifier {
         : '';
     final data = await request('GET', '/rooms/$roomId/sync$qs') as Map<String, dynamic>;
     final msgs = ((data['messages'] as List?) ?? const [])
-        .map((e) => MessageItem.fromJson(e))
+        .map((e) => MessageItem.fromJson(e as Map<String, dynamic>))
         .toList();
     final acts = ((data['activities'] as List?) ?? const [])
-        .map((e) => AgentActivity.fromJson(e))
+        .map((e) => AgentActivity.fromJson(e as Map<String, dynamic>))
         .toList();
 
     final fresh = <String, AgentActivity>{};
@@ -267,7 +358,7 @@ class MuseBoxClient extends ChangeNotifier {
     });
     final msg = MessageItem.fromJson(data as Map<String, dynamic>);
     roomLastActivity[roomId] = msg.createdAt;
-    roomDrafts.remove(roomId);
+    setRoomDraft(roomId, '');
     notifyListeners();
     return msg;
   }
@@ -341,7 +432,9 @@ class MuseBoxClient extends ChangeNotifier {
     } else {
       await request('POST', '/bookmarks', body: {'message_id': messageId, 'note': ''});
       final bmk = await request('GET', '/bookmarks');
-      bookmarks = (bmk as List).map((e) => BookmarkItem.fromJson(e)).toList();
+      bookmarks = (bmk as List)
+          .map((e) => BookmarkItem.fromJson(e as Map<String, dynamic>))
+          .toList();
     }
     notifyListeners();
   }
@@ -357,9 +450,10 @@ class MuseBoxClient extends ChangeNotifier {
     }
   }
 
-  void connectWs() {
+  void connectWs({bool resetBackoff = false}) {
     if (!isConfigured) return;
-    disconnectWs();
+    if (resetBackoff) _reconnectAttempt = 0;
+    disconnectWs(silent: true);
     final wsBase = baseUrl.startsWith('https://')
         ? baseUrl.replaceFirst('https://', 'wss://')
         : baseUrl.replaceFirst('http://', 'ws://');
@@ -369,10 +463,11 @@ class MuseBoxClient extends ChangeNotifier {
         headers: {'Authorization': 'Bearer $apiToken'},
         pingInterval: const Duration(seconds: 20),
       );
-      wsConnected = true;
+      connectionPhase = ConnectionPhase.connected;
+      _reconnectAttempt = 0;
       notifyListeners();
 
-      _ws!.stream.listen(
+      _wsSub = _ws!.stream.listen(
         (raw) {
           try {
             final map = jsonDecode(raw.toString()) as Map<String, dynamic>;
@@ -390,7 +485,7 @@ class MuseBoxClient extends ChangeNotifier {
   void _handleEvent(Map<String, dynamic> data) {
     final type = data['type']?.toString();
     if (type == 'message_created' && data['message'] is Map<String, dynamic>) {
-      final m = MessageItem.fromJson(data['message']);
+      final m = MessageItem.fromJson(data['message'] as Map<String, dynamic>);
       roomLastActivity[m.roomId] = m.createdAt;
       if (m.senderAccountId != null) {
         roomActivities[m.roomId]?.remove(m.senderAccountId);
@@ -423,26 +518,33 @@ class MuseBoxClient extends ChangeNotifier {
   }
 
   void _scheduleReconnect() {
-    wsConnected = false;
+    connectionPhase = isConfigured ? ConnectionPhase.reconnecting : ConnectionPhase.offline;
     notifyListeners();
     _reconnectTimer?.cancel();
     if (!isConfigured) return;
-    _reconnectTimer = Timer(const Duration(seconds: 2), connectWs);
+    final delays = [1, 2, 4, 8, 15];
+    final sec = delays[_reconnectAttempt.clamp(0, delays.length - 1)];
+    _reconnectAttempt++;
+    _reconnectTimer = Timer(Duration(seconds: sec), connectWs);
   }
 
-  void disconnectWs() {
+  void disconnectWs({bool silent = false}) {
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
+    _wsSub?.cancel();
+    _wsSub = null;
     try {
       _ws?.sink.close();
     } catch (_) {}
     _ws = null;
-    wsConnected = false;
+    connectionPhase = ConnectionPhase.offline;
+    if (!silent) notifyListeners();
   }
 
   @override
   void dispose() {
-    disconnectWs();
+    _draftSaveTimer?.cancel();
+    disconnectWs(silent: true);
     _eventStream.close();
     super.dispose();
   }

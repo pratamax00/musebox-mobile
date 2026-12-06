@@ -257,13 +257,58 @@ class _HomeShellState extends State<HomeShell> {
         return Scaffold(
           body: SafeArea(
             bottom: false,
-            child: IndexedStack(
-              index: _tab,
+            child: Column(
               children: [
-                _buildRoomsTab(context, isDark),
-                _buildAccountsTab(context, isDark),
-                _buildVaultTab(context, isDark),
-                _buildSettingsTab(context, isDark),
+                if (!c.wsConnected)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                    color: isDark ? const Color(0xFF262010) : const Color(0xFFFEF3C7),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.wifi_off_rounded, size: 15, color: Color(0xFFF59E0B)),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            c.connectionPhase == ConnectionPhase.reconnecting
+                                ? 'Menyambung ulang ke server...'
+                                : 'Koneksi terputus',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFFF59E0B),
+                            ),
+                          ),
+                        ),
+                        GestureDetector(
+                          onTap: () {
+                            HapticFeedback.lightImpact();
+                            c.connectWs(resetBackoff: true);
+                            c.refreshAll();
+                          },
+                          child: const Text(
+                            'Sambung',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFFF59E0B),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                Expanded(
+                  child: IndexedStack(
+                    index: _tab,
+                    children: [
+                      _buildRoomsTab(context, isDark),
+                      _buildAccountsTab(context, isDark),
+                      _buildVaultTab(context, isDark),
+                      _buildSettingsTab(context, isDark),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
@@ -1305,7 +1350,7 @@ class _HomeShellState extends State<HomeShell> {
               ListTile(
                 title: const Text('URL Server Aktif', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
                 subtitle: Text(
-                  '${c.baseUrl} • ${c.wsConnected ? "Online" : "Offline"}',
+                  '${c.baseUrl} • ${c.wsConnected ? "Online" : "Offline"}${c.lastLatencyMs != null ? " (${c.lastLatencyMs} ms)" : ""}',
                   style: TextStyle(fontSize: 11.5, color: muted),
                 ),
                 trailing: FilledButton(

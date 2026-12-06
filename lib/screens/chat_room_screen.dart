@@ -82,7 +82,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
       _inputCtrl.text = draft;
     }
     _inputCtrl.addListener(() {
-      widget.client.roomDrafts[widget.room.id] = _inputCtrl.text;
+      widget.client.setRoomDraft(widget.room.id, _inputCtrl.text);
     });
 
     _scrollCtrl.addListener(_onScroll);

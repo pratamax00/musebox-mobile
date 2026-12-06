@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// Custom geometric MuseBox logo mark (Hex-Box + M Prism + Live Emerald Node).
+/// Flagship solid geometric folded 3D M-ribbon monogram for MuseBox.
 class MuseBoxLogo extends StatelessWidget {
   final double size;
   final double borderRadius;
@@ -18,10 +18,10 @@ class MuseBoxLogo extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF141414) : const Color(0xFF0F172A),
+        color: const Color(0xFF0D0D0D),
         borderRadius: BorderRadius.circular(borderRadius),
         border: Border.all(
-          color: isDark ? const Color(0xFF262626) : const Color(0xFF1E293B),
+          color: isDark ? const Color(0xFF2A2A2A) : const Color(0xFF1E293B),
           width: 1,
         ),
       ),
@@ -38,44 +38,45 @@ class _MuseBoxLogoPainter extends CustomPainter {
     final sx = size.width / 72.0;
     final sy = size.height / 72.0;
 
-    // Outer hexagonal box wireframe
-    final hexPaint = Paint()
-      ..color = const Color(0xFF4A4A4A)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.4 * sx
-      ..strokeJoin = StrokeJoin.miter;
+    final whitePaint = Paint()..color = const Color(0xFFFFFFFF);
+    final midPaint = Paint()..color = const Color(0xFFA3A3A3);
+    final lightPaint = Paint()..color = const Color(0xFFE5E5E5);
 
-    final hex = Path()
-      ..moveTo(39 * sx, 17 * sy)
-      ..lineTo(58 * sx, 27 * sy)
-      ..lineTo(58 * sx, 49 * sy)
-      ..lineTo(39 * sx, 59 * sy)
-      ..lineTo(20 * sx, 49 * sy)
-      ..lineTo(20 * sx, 27 * sy)
+    // Left vertical isometric pillar
+    final leftPillar = Path()
+      ..moveTo(15 * sx, 23 * sy)
+      ..lineTo(25 * sx, 17 * sy)
+      ..lineTo(25 * sx, 49 * sy)
+      ..lineTo(15 * sx, 55 * sy)
       ..close();
-    canvas.drawPath(hex, hexPaint);
+    canvas.drawPath(leftPillar, whitePaint);
 
-    // Inner bold white geometric M prism (matching Adit's live alignment)
-    final mPaint = Paint()
-      ..color = const Color(0xFFFFFFFF)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 3.4 * sx
-      ..strokeCap = StrokeCap.square
-      ..strokeJoin = StrokeJoin.miter;
+    // Right vertical isometric pillar
+    final rightPillar = Path()
+      ..moveTo(47 * sx, 17 * sy)
+      ..lineTo(57 * sx, 23 * sy)
+      ..lineTo(57 * sx, 55 * sy)
+      ..lineTo(47 * sx, 49 * sy)
+      ..close();
+    canvas.drawPath(rightPillar, whitePaint);
 
-    final mPath = Path()
-      ..moveTo(29 * sx, 56 * sy)
-      ..lineTo(29 * sx, 34 * sy)
-      ..lineTo(42 * sx, 45 * sy)
-      ..lineTo(55 * sx, 34 * sy)
-      ..lineTo(55 * sx, 56 * sy);
-    canvas.drawPath(mPath, mPaint);
+    // Left folded diagonal ribbon (shadow facet)
+    final leftRibbon = Path()
+      ..moveTo(22 * sx, 18 * sy)
+      ..lineTo(36 * sx, 32 * sy)
+      ..lineTo(36 * sx, 42 * sy)
+      ..lineTo(22 * sx, 28 * sy)
+      ..close();
+    canvas.drawPath(leftRibbon, midPaint);
 
-    // Emerald live node dot perched at top vertex
-    final dotPaint = Paint()
-      ..color = const Color(0xFF22C55E)
-      ..style = PaintingStyle.fill;
-    canvas.drawCircle(Offset(39 * sx, 16.5 * sy), 4.0 * sx, dotPaint);
+    // Right folded diagonal ribbon (lit facet)
+    final rightRibbon = Path()
+      ..moveTo(50 * sx, 18 * sy)
+      ..lineTo(50 * sx, 28 * sy)
+      ..lineTo(36 * sx, 42 * sy)
+      ..lineTo(36 * sx, 32 * sy)
+      ..close();
+    canvas.drawPath(rightRibbon, lightPaint);
   }
 
   @override
