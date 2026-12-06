@@ -184,16 +184,18 @@ jobs:
               )
 
           if 'androidx.core.content.FileProvider' not in text:
-              provider = '''        <provider
-              android:name="androidx.core.content.FileProvider"
-              android:authorities="${applicationId}.fileprovider"
-              android:exported="false"
-              android:grantUriPermissions="true">
-              <meta-data
-                  android:name="android.support.FILE_PROVIDER_PATHS"
-                  android:resource="@xml/file_paths" />
-          </provider>
-      </application>'''
+              provider = (
+                  '        <provider\n'
+                  '            android:name="androidx.core.content.FileProvider"\n'
+                  '            android:authorities="${applicationId}.fileprovider"\n'
+                  '            android:exported="false"\n'
+                  '            android:grantUriPermissions="true">\n'
+                  '            <meta-data\n'
+                  '                android:name="android.support.FILE_PROVIDER_PATHS"\n'
+                  '                android:resource="@xml/file_paths" />\n'
+                  '        </provider>\n'
+                  '    </application>'
+              )
               text = text.replace('</application>', provider, 1)
 
           text = re.sub(r'android:label="[^"]*"', 'android:label="MuseBox"', text, count=1)
