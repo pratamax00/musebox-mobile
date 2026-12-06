@@ -122,6 +122,42 @@ jobs:
           manifest.write_text(text, encoding="utf-8")
           PY
 
+      - name: Enable native Android 120Hz High Refresh Rate in MainActivity
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          kt_files = list(Path("android/app/src/main").rglob("MainActivity.kt"))
+          assert kt_files, "MainActivity.kt not found"
+          target = kt_files[0]
+          pkg_line = target.read_text(encoding="utf-8").splitlines()[0]
+          target.write_text(f"""{pkg_line}
+
+          import android.os.Build
+          import android.os.Bundle
+          import io.flutter.embedding.android.FlutterActivity
+
+          class MainActivity : FlutterActivity() {{
+              override fun onCreate(savedInstanceState: Bundle?) {{
+                  super.onCreate(savedInstanceState)
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {{
+                      val d = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else windowManager.defaultDisplay
+                      val cur = d?.mode
+                      val best = d?.supportedModes
+                          ?.filter {{ cur == null || (it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight) }}
+                          ?.maxByOrNull {{ it.refreshRate }}
+                      if (best != null) {{
+                          val lp = window.attributes
+                          lp.preferredDisplayModeId = best.modeId
+                          window.attributes = lp
+                      }}
+                  }}
+              }}
+          }}
+          """.replace("\n          ", "\n"), encoding="utf-8")
+          print("Patched", target)
+          PY
+
       - name: Install dependencies
         run: flutter pub get
 
