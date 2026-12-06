@@ -82,7 +82,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
 
     // Safety delta-sync every 3.5s when WS is offline or agents are working
     _deltaTimer = Timer.periodic(const Duration(milliseconds: 3500), (_) {
-      final hasActivity = (widget.client.roomActivities[widget.room.id] ?? const {}).isNotEmpty;
+      final hasActivity = widget.client.roomActivities[widget.room.id]?.isNotEmpty ?? false;
       if (!widget.client.wsConnected || hasActivity) {
         _syncDelta();
       }
@@ -473,7 +473,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> with WidgetsBindingObse
       builder: (context, _) {
         final room = _currentRoom;
         final lead = _leadAccount;
-        final acts = (widget.client.roomActivities[room.id] ?? const {}).values.toList();
+        final acts = widget.client.roomActivities[room.id]?.values.toList() ?? <AgentActivity>[];
         final members = _members;
         final roomTags = members.expand((a) => a.tags).toSet().toList()..sort();
         final theme = Theme.of(context);

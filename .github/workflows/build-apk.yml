@@ -27,6 +27,7 @@ jobs:
       - name: Generate clean Android Gradle scaffolding
         run: |
           flutter create --platforms=android --org com.pratamax --project-name musebox_mobile .
+          rm -rf test
 
       - name: Configure AndroidManifest for LAN HTTP & App Label
         run: |

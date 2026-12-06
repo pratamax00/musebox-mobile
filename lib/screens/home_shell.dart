@@ -190,7 +190,9 @@ class _HomeShellState extends State<HomeShell> {
                     itemBuilder: (_, i) {
                       final r = filtered[i];
                       final dmAcc = r.kind == 'dm'
-                          ? c.accounts.where((a) => r.memberIds.contains(a.id)).firstOrNull
+                          ? c.accounts
+                              .cast<AccountItem?>()
+                              .firstWhere((a) => r.memberIds.contains(a!.id), orElse: () => null)
                           : null;
                       final acts = c.roomActivities[r.id]?.values.toList() ?? [];
                       final unread = c.unreadCounts[r.id] ?? 0;
