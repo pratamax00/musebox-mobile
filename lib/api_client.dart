@@ -24,7 +24,11 @@ class ReleaseUpdateInfo {
 }
 
 class MuseBoxClient extends ChangeNotifier {
-  static const String appVersion = '1.5.0';
+  static const String appVersion = '1.6.0';
+  static const MethodChannel _updaterChannel = MethodChannel('com.pratamax.musebox/updater');
+
+  bool isDownloadingUpdate = false;
+  double updateDownloadProgress = 0.0;
 
   String baseUrl = '';
   String apiToken = '';
@@ -246,6 +250,27 @@ class MuseBoxClient extends ChangeNotifier {
     if (info.hasUpdate) updateBannerDismissed = false;
     notifyListeners();
     return info;
+  }
+
+  Future<void> downloadAndInstallApk(String apkUrl) async {
+    if (isDownloadingUpdate) return;
+    isDownloadingUpdate = true;
+    updateDownloadProgress = 0.0;
+    notifyListeners();
+
+    _updaterChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onProgress' && call.arguments is num) {
+        updateDownloadProgress = (call.arguments as num).toDouble().clamp(0.0, 1.0);
+        notifyListeners();
+      }
+    });
+
+    try {
+      await _updaterChannel.invokeMethod('downloadAndInstall', {'url': apkUrl});
+    } finally {
+      isDownloadingUpdate = false;
+      notifyListeners();
+    }
   }
 
   Future<void> updateProfile(String displayName, String roleLabel) async {

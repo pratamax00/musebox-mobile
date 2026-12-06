@@ -152,8 +152,15 @@ jobs:
               render_icon(px).save(out, "PNG")
           PY
 
-      - name: Configure AndroidManifest for LAN HTTP & App Label
+      - name: Configure AndroidManifest for LAN HTTP, FileProvider & In-App OTA Install
         run: |
+          mkdir -p android/app/src/main/res/xml
+          cat > android/app/src/main/res/xml/file_paths.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <paths>
+              <cache-path name="updates" path="updates/" />
+          </paths>
+          XML
           python3 - <<'PY'
           from pathlib import Path
           import re
@@ -161,12 +168,13 @@ jobs:
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           text = manifest.read_text(encoding="utf-8")
 
-          if 'android.permission.INTERNET' not in text:
-              text = text.replace(
-                  '<application',
-                  '    <uses-permission android:name="android.permission.INTERNET" />\n    <application',
-                  1
-              )
+          perms = [
+              '    <uses-permission android:name="android.permission.INTERNET" />',
+              '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />',
+          ]
+          for p in perms:
+              if p.strip() not in text:
+                  text = text.replace('<application', p + '\n    <application', 1)
 
           if 'android:usesCleartextTraffic' not in text:
               text = text.replace(
@@ -175,11 +183,24 @@ jobs:
                   1
               )
 
+          if 'androidx.core.content.FileProvider' not in text:
+              provider = '''        <provider
+              android:name="androidx.core.content.FileProvider"
+              android:authorities="${applicationId}.fileprovider"
+              android:exported="false"
+              android:grantUriPermissions="true">
+              <meta-data
+                  android:name="android.support.FILE_PROVIDER_PATHS"
+                  android:resource="@xml/file_paths" />
+          </provider>
+      </application>'''
+              text = text.replace('</application>', provider, 1)
+
           text = re.sub(r'android:label="[^"]*"', 'android:label="MuseBox"', text, count=1)
           manifest.write_text(text, encoding="utf-8")
           PY
 
-      - name: Enable native Android 120Hz High Refresh Rate & OLED System Bars
+      - name: Enable native Android 120Hz, OLED System Bars & In-App OTA Updater
         run: |
           python3 - <<'PY'
           from pathlib import Path
@@ -190,12 +211,25 @@ jobs:
           pkg_line = target.read_text(encoding="utf-8").splitlines()[0]
           target.write_text(f"""{pkg_line}
 
+          import android.content.Intent
           import android.graphics.Color
           import android.os.Build
           import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
+          import androidx.core.content.FileProvider
           import io.flutter.embedding.android.FlutterActivity
+          import io.flutter.embedding.engine.FlutterEngine
+          import io.flutter.plugin.common.MethodChannel
+          import java.io.File
+          import java.net.HttpURLConnection
+          import java.net.URL
+          import kotlin.concurrent.thread
 
           class MainActivity : FlutterActivity() {{
+              private val updaterChannelName = "com.pratamax.musebox/updater"
+              private val mainHandler = Handler(Looper.getMainLooper())
+
               override fun onCreate(savedInstanceState: Bundle?) {{
                   super.onCreate(savedInstanceState)
                   window.statusBarColor = Color.BLACK
@@ -210,6 +244,97 @@ jobs:
                           val lp = window.attributes
                           lp.preferredDisplayModeId = best.modeId
                           window.attributes = lp
+                      }}
+                  }}
+              }}
+
+              override fun configureFlutterEngine(flutterEngine: FlutterEngine) {{
+                  super.configureFlutterEngine(flutterEngine)
+                  val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, updaterChannelName)
+                  channel.setMethodCallHandler {{ call, result ->
+                      if (call.method == "downloadAndInstall") {{
+                          val apkUrl = call.argument<String>("url")
+                          if (apkUrl.isNullOrBlank()) {{
+                              result.error("INVALID_URL", "URL APK kosong", null)
+                              return@setMethodCallHandler
+                          }}
+                          thread {{
+                              try {{
+                                  val updatesDir = File(cacheDir, "updates").apply {{ mkdirs() }}
+                                  val apkFile = File(updatesDir, "musebox-update.apk")
+                                  if (apkFile.exists()) apkFile.delete()
+
+                                  var currentUrl = apkUrl
+                                  var conn: HttpURLConnection
+                                  var redirects = 0
+                                  while (true) {{
+                                      conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {{
+                                          instanceFollowRedirects = false
+                                          connectTimeout = 15000
+                                          readTimeout = 30000
+                                          setRequestProperty("User-Agent", "MuseBox-Android")
+                                      }}
+                                      val code = conn.responseCode
+                                      if (code in 300..399 && redirects < 6) {{
+                                          val loc = conn.getHeaderField("Location")
+                                          conn.disconnect()
+                                          if (loc.isNullOrBlank()) break
+                                          currentUrl = loc
+                                          redirects++
+                                      }} else {{
+                                          break
+                                      }}
+                                  }}
+
+                                  if (conn.responseCode !in 200..299) {{
+                                      val errCode = conn.responseCode
+                                      conn.disconnect()
+                                      mainHandler.post {{ result.error("HTTP_ERROR", "HTTP $errCode", null) }}
+                                      return@thread
+                                  }}
+
+                                  val total = conn.contentLengthLong.coerceAtLeast(1L)
+                                  var downloaded = 0L
+                                  var lastReport = 0L
+                                  conn.inputStream.use {{ input ->
+                                      apkFile.outputStream().use {{ output ->
+                                          val buf = ByteArray(8192)
+                                          while (true) {{
+                                              val read = input.read(buf)
+                                              if (read <= 0) break
+                                              output.write(buf, 0, read)
+                                              downloaded += read
+                                              val now = System.currentTimeMillis()
+                                              if (now - lastReport >= 120) {{
+                                                  lastReport = now
+                                                  val pct = (downloaded.toDouble() / total.toDouble()).coerceIn(0.0, 1.0)
+                                                  mainHandler.post {{ channel.invokeMethod("onProgress", pct) }}
+                                              }}
+                                          }}
+                                      }}
+                                  }}
+                                  conn.disconnect()
+                                  mainHandler.post {{
+                                      channel.invokeMethod("onProgress", 1.0)
+                                      val uri = FileProvider.getUriForFile(
+                                          this@MainActivity,
+                                          "${{packageName}}.fileprovider",
+                                          apkFile
+                                      )
+                                      val intent = Intent(Intent.ACTION_VIEW).apply {{
+                                          setDataAndType(uri, "application/vnd.android.package-archive")
+                                          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                          addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                      }}
+                                      startActivity(intent)
+                                      result.success(true)
+                                  }}
+                              }} catch (e: Exception) {{
+                                  mainHandler.post {{ result.error("UPDATE_ERR", e.message ?: "Gagal mengunduh APK", null) }}
+                              }}
+                          }}
+                      }} else {{
+                          result.notImplemented()
                       }}
                   }}
               }}

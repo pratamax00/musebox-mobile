@@ -4,6 +4,14 @@ All notable changes to **MuseBox Mobile** are documented in this file.
 
 ---
 
+## [1.6.0] - 2026-12-06
+
+### Added
+- **In-App Direct OTA APK Installer (PX-Clone Pattern)**: Downloads `MuseBox-Android.apk` directly inside the app into `cacheDir/updates/` with live `0% → 100%` progress bar, then automatically opens Android's native `FileProvider` Package Installer (`ACTION_VIEW`) — zero browser redirect to GitHub.
+- **PX-Clone Uniform Flat Action Buttons (`_PxActionBtn`)**: Replaced all bordered `OutlinedButton`s across Settings, Accounts, and Headers with sleek `86×30` borderless rounded-`8` flat surface pill buttons (`#1F1F24`).
+
+---
+
 ## [1.5.0] - 2026-12-06
 
 ### Improved

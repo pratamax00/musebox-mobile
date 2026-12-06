@@ -69,6 +69,24 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  Future<void> _startInAppUpdate(ReleaseUpdateInfo info) async {
+    final apkUrl = info.apkDownloadUrl;
+    if (apkUrl == null || apkUrl.isEmpty) {
+      await _openExternalUrl(info.htmlUrl);
+      return;
+    }
+    widget.client.hapticLight();
+    try {
+      await widget.client.downloadAndInstallApk(apkUrl);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal mengunduh update: $e')),
+        );
+      }
+    }
+  }
+
   Future<void> _openExternalUrl(String url) async {
     final uri = Uri.tryParse(url);
     if (uri == null) return;
@@ -802,7 +820,7 @@ class _HomeShellState extends State<HomeShell> {
                   if (showUpdateBanner)
                     Container(
                       margin: const EdgeInsets.fromLTRB(16, 10, 16, 2),
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
                       decoration: BoxDecoration(
                         color: isDark ? const Color(0xFF102016) : const Color(0xFFECFDF5),
                         borderRadius: BorderRadius.circular(14),
@@ -810,51 +828,67 @@ class _HomeShellState extends State<HomeShell> {
                           color: isDark ? const Color(0xFF1F4D2E) : const Color(0xFF86EFAC),
                         ),
                       ),
-                      child: Row(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          const Icon(Icons.system_update_rounded, size: 20, color: Color(0xFF22C55E)),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Update MuseBox ${upd.latestTag} tersedia',
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: isDark ? const Color(0xFFE4E4E7) : const Color(0xFF065F46),
-                                  ),
+                          Row(
+                            children: [
+                              const Icon(Icons.system_update_rounded, size: 20, color: Color(0xFF22C55E)),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      c.isDownloadingUpdate
+                                          ? 'Mengunduh ${upd.latestTag} (${(c.updateDownloadProgress * 100).round()}%)...'
+                                          : 'Update MuseBox ${upd.latestTag} tersedia',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: isDark ? const Color(0xFFE4E4E7) : const Color(0xFF065F46),
+                                      ),
+                                    ),
+                                    Text(
+                                      c.isDownloadingUpdate
+                                          ? 'Installer Android akan terbuka otomatis'
+                                          : 'Unduh & pasang langsung dari dalam aplikasi',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: isDark ? const Color(0xFF86EFAC) : const Color(0xFF047857),
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                Text(
-                                  'Ketuk Download untuk pasang langsung (nimpa).',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: isDark ? const Color(0xFF86EFAC) : const Color(0xFF047857),
-                                  ),
+                              ),
+                              if (!c.isDownloadingUpdate) ...[
+                                _PxActionBtn(
+                                  label: 'Pasang',
+                                  bg: const Color(0xFF22C55E),
+                                  fg: const Color(0xFF052E16),
+                                  width: 72,
+                                  onTap: () => _startInAppUpdate(upd),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.close_rounded, size: 16),
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: c.dismissUpdateBanner,
                                 ),
                               ],
+                            ],
+                          ),
+                          if (c.isDownloadingUpdate) ...[
+                            const SizedBox(height: 8),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(99),
+                              child: LinearProgressIndicator(
+                                value: c.updateDownloadProgress > 0 ? c.updateDownloadProgress : null,
+                                minHeight: 5,
+                                backgroundColor: const Color(0xFF1F3D2B),
+                                color: const Color(0xFF22C55E),
+                              ),
                             ),
-                          ),
-                          FilledButton(
-                            onPressed: () {
-                              c.hapticLight();
-                              _openExternalUrl(upd.apkDownloadUrl ?? upd.htmlUrl);
-                            },
-                            style: FilledButton.styleFrom(
-                              backgroundColor: const Color(0xFF22C55E),
-                              foregroundColor: const Color(0xFF052E16),
-                              padding: const EdgeInsets.symmetric(horizontal: 10),
-                              minimumSize: const Size(0, 30),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                            ),
-                            child: const Text('Download', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.close_rounded, size: 16),
-                            visualDensity: VisualDensity.compact,
-                            onPressed: c.dismissUpdateBanner,
-                          ),
+                          ],
                         ],
                       ),
                     ),
@@ -1116,36 +1150,25 @@ class _HomeShellState extends State<HomeShell> {
                     ],
                   ),
                 ),
-                OutlinedButton(
-                  onPressed: c.isRefreshing ? null : () {
-                    c.hapticLight();
-                    c.refreshAll();
-                  },
-                  style: OutlinedButton.styleFrom(
-                    side: BorderSide(color: borderCol),
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    minimumSize: const Size(0, 34),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                  child: Text(
-                    c.isRefreshing ? 'Sinkron...' : 'Sinkron',
-                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-                  ),
+                _PxActionBtn(
+                  label: c.isRefreshing ? 'Sinkron...' : 'Sinkron',
+                  bg: isDark ? const Color(0xFF1F1F24) : const Color(0xFFF1F5F9),
+                  fg: isDark ? const Color(0xFFE4E4E7) : const Color(0xFF0F172A),
+                  width: 78,
+                  onTap: c.isRefreshing
+                      ? null
+                      : () {
+                          c.hapticLight();
+                          c.refreshAll();
+                        },
                 ),
                 const SizedBox(width: 8),
-                FilledButton(
-                  onPressed: _showCreateRoomSheet,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: isDark ? const Color(0xFF27272A) : const Color(0xFF18181B),
-                    foregroundColor: const Color(0xFFF4F4F5),
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    minimumSize: const Size(0, 34),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      side: BorderSide(color: isDark ? const Color(0xFF3F3F46) : Colors.transparent),
-                    ),
-                  ),
-                  child: const Text('+ Ruang', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                _PxActionBtn(
+                  label: '+ Ruang',
+                  bg: isDark ? const Color(0xFFD4D4D8) : const Color(0xFF18181B),
+                  fg: isDark ? const Color(0xFF09090B) : Colors.white,
+                  width: 82,
+                  onTap: _showCreateRoomSheet,
                 ),
               ],
             ),
@@ -1523,21 +1546,17 @@ class _HomeShellState extends State<HomeShell> {
                   ],
                 ),
               ),
-              OutlinedButton(
-                onPressed: c.isRefreshing ? null : () {
-                  c.hapticLight();
-                  c.refreshAll();
-                },
-                style: OutlinedButton.styleFrom(
-                  side: BorderSide(color: borderCol),
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  minimumSize: const Size(0, 34),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                ),
-                child: Text(
-                  c.isRefreshing ? 'Memuat...' : 'Muat Ulang',
-                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-                ),
+              _PxActionBtn(
+                label: c.isRefreshing ? 'Memuat...' : 'Muat Ulang',
+                bg: isDark ? const Color(0xFF1F1F24) : const Color(0xFFF1F5F9),
+                fg: isDark ? const Color(0xFFE4E4E7) : const Color(0xFF0F172A),
+                width: 92,
+                onTap: c.isRefreshing
+                    ? null
+                    : () {
+                        c.hapticLight();
+                        c.refreshAll();
+                      },
               ),
             ],
           ),
@@ -1781,8 +1800,12 @@ class _HomeShellState extends State<HomeShell> {
                                 ],
                               ),
                             ),
-                            OutlinedButton(
-                              onPressed: checking
+                            _PxActionBtn(
+                              label: checking ? 'Mengecek...' : 'Cek Kuota',
+                              bg: isDark ? const Color(0xFF1F1F24) : const Color(0xFFF1F5F9),
+                              fg: isDark ? const Color(0xFFE4E4E7) : const Color(0xFF0F172A),
+                              width: 88,
+                              onTap: checking
                                   ? null
                                   : () async {
                                       c.hapticLight();
@@ -1801,16 +1824,6 @@ class _HomeShellState extends State<HomeShell> {
                                         }
                                       }
                                     },
-                              style: OutlinedButton.styleFrom(
-                                side: BorderSide(color: borderCol),
-                                padding: const EdgeInsets.symmetric(horizontal: 12),
-                                minimumSize: const Size(0, 32),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                              ),
-                              child: Text(
-                                checking ? 'Mengecek...' : 'Cek Kuota',
-                                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-                              ),
                             ),
                           ],
                         ),
@@ -2175,15 +2188,11 @@ class _HomeShellState extends State<HomeShell> {
             ),
             title: Text('${c.ownerName} · ${c.ownerRole}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
             subtitle: Text('Token: MuseBox Android APK (Aktif)', style: TextStyle(fontSize: 11.5, color: muted)),
-            trailing: OutlinedButton(
-              onPressed: _showEditProfileDialog,
-              style: OutlinedButton.styleFrom(
-                side: BorderSide(color: borderCol),
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                minimumSize: const Size(0, 30),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-              ),
-              child: const Text('Edit', style: TextStyle(fontSize: 11.5)),
+            trailing: _PxActionBtn(
+              label: 'Edit',
+              bg: isDark ? const Color(0xFF1F1F24) : const Color(0xFFF1F5F9),
+              fg: isDark ? const Color(0xFFE4E4E7) : const Color(0xFF0F172A),
+              onTap: _showEditProfileDialog,
             ),
           ),
         ),
@@ -2204,15 +2213,11 @@ class _HomeShellState extends State<HomeShell> {
                   '${c.baseUrl} · ${c.wsConnected ? "Online" : "Offline"}${c.lastLatencyMs != null ? " (${c.lastLatencyMs} ms)" : ""}',
                   style: TextStyle(fontSize: 11.5, color: muted),
                 ),
-                trailing: OutlinedButton(
-                  onPressed: _showSwitchServerDialog,
-                  style: OutlinedButton.styleFrom(
-                    side: BorderSide(color: borderCol),
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    minimumSize: const Size(0, 30),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                  child: const Text('Ganti', style: TextStyle(fontSize: 11.5)),
+                trailing: _PxActionBtn(
+                  label: 'Ganti',
+                  bg: isDark ? const Color(0xFF1F1F24) : const Color(0xFFF1F5F9),
+                  fg: isDark ? const Color(0xFFE4E4E7) : const Color(0xFF0F172A),
+                  onTap: _showSwitchServerDialog,
                 ),
               ),
               Divider(height: 1, color: borderCol, indent: 16, endIndent: 16),
@@ -2225,8 +2230,11 @@ class _HomeShellState extends State<HomeShell> {
                     color: _driveLastStatus != null ? const Color(0xFF22C55E) : muted,
                   ),
                 ),
-                trailing: OutlinedButton(
-                  onPressed: _testingDrive
+                trailing: _PxActionBtn(
+                  label: _testingDrive ? 'Mengetes...' : 'Tes',
+                  bg: isDark ? const Color(0xFF1F1F24) : const Color(0xFFF1F5F9),
+                  fg: isDark ? const Color(0xFFE4E4E7) : const Color(0xFF0F172A),
+                  onTap: _testingDrive
                       ? null
                       : () async {
                           c.hapticLight();
@@ -2245,13 +2253,6 @@ class _HomeShellState extends State<HomeShell> {
                             if (mounted) setState(() => _testingDrive = false);
                           }
                         },
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    minimumSize: const Size(0, 30),
-                    side: BorderSide(color: borderCol),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                  child: Text(_testingDrive ? 'Mengetes...' : 'Tes', style: const TextStyle(fontSize: 11.5)),
                 ),
               ),
               Divider(height: 1, color: borderCol, indent: 16, endIndent: 16),
@@ -2322,8 +2323,13 @@ class _HomeShellState extends State<HomeShell> {
               ListTile(
                 title: const Text('Periksa Pembaruan APK', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
                 subtitle: Text('Versi terpasang: v${MuseBoxClient.appVersion}', style: TextStyle(fontSize: 11.5, color: muted)),
-                trailing: OutlinedButton(
-                  onPressed: _checkingUpdate
+                trailing: _PxActionBtn(
+                  label: c.isDownloadingUpdate
+                      ? '${(c.updateDownloadProgress * 100).round()}%'
+                      : (_checkingUpdate ? 'Mengecek...' : 'Periksa'),
+                  bg: isDark ? const Color(0xFF1F1F24) : const Color(0xFFF1F5F9),
+                  fg: isDark ? const Color(0xFFE4E4E7) : const Color(0xFF0F172A),
+                  onTap: (_checkingUpdate || c.isDownloadingUpdate)
                       ? null
                       : () async {
                           c.hapticLight();
@@ -2337,15 +2343,15 @@ class _HomeShellState extends State<HomeShell> {
                                 builder: (ctx) => AlertDialog(
                                   backgroundColor: isDark ? const Color(0xFF141418) : Colors.white,
                                   title: Text('Update ${info.latestTag} Tersedia', style: const TextStyle(fontWeight: FontWeight.w800)),
-                                  content: const Text('APK versi terbaru siap diunduh langsung dari GitHub Releases.'),
+                                  content: const Text('APK akan diunduh langsung di dalam aplikasi dan membuka installer Android otomatis.'),
                                   actions: [
                                     TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Nanti')),
                                     FilledButton(
                                       onPressed: () {
                                         Navigator.pop(ctx);
-                                        _openExternalUrl(info.apkDownloadUrl ?? info.htmlUrl);
+                                        _startInAppUpdate(info);
                                       },
-                                      child: const Text('Download APK'),
+                                      child: const Text('Unduh & Pasang'),
                                     ),
                                   ],
                                 ),
@@ -2363,21 +2369,17 @@ class _HomeShellState extends State<HomeShell> {
                             if (mounted) setState(() => _checkingUpdate = false);
                           }
                         },
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    minimumSize: const Size(0, 30),
-                    side: BorderSide(color: borderCol),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                  child: Text(_checkingUpdate ? 'Mengecek...' : 'Cek Update', style: const TextStyle(fontSize: 11.5)),
                 ),
               ),
               Divider(height: 1, color: borderCol, indent: 16, endIndent: 16),
               ListTile(
                 title: const Text('Bersihkan Cache Lokal', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
                 subtitle: Text('Hapus cache lokal & muat ulang dari server', style: TextStyle(fontSize: 11.5, color: muted)),
-                trailing: OutlinedButton(
-                  onPressed: _clearingCache
+                trailing: _PxActionBtn(
+                  label: _clearingCache ? 'Memproses...' : 'Bersihkan',
+                  bg: isDark ? const Color(0xFF1F1F24) : const Color(0xFFF1F5F9),
+                  fg: isDark ? const Color(0xFFE4E4E7) : const Color(0xFF0F172A),
+                  onTap: _clearingCache
                       ? null
                       : () async {
                           c.hapticLight();
@@ -2393,13 +2395,6 @@ class _HomeShellState extends State<HomeShell> {
                             if (mounted) setState(() => _clearingCache = false);
                           }
                         },
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    minimumSize: const Size(0, 30),
-                    side: BorderSide(color: borderCol),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                  child: Text(_clearingCache ? 'Memproses...' : 'Bersihkan', style: const TextStyle(fontSize: 11.5)),
                 ),
               ),
               Divider(height: 1, color: borderCol, indent: 16, endIndent: 16),
@@ -2424,6 +2419,53 @@ class _HomeShellState extends State<HomeShell> {
           style: TextStyle(fontSize: 11, color: muted),
         ),
       ],
+    );
+  }
+}
+
+class _PxActionBtn extends StatelessWidget {
+  final String label;
+  final Color bg;
+  final Color fg;
+  final double width;
+  final VoidCallback? onTap;
+
+  const _PxActionBtn({
+    required this.label,
+    required this.bg,
+    required this.fg,
+    this.width = 86,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Opacity(
+      opacity: onTap == null ? 0.55 : 1.0,
+      child: Material(
+        color: bg,
+        borderRadius: BorderRadius.circular(8),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: onTap,
+          child: SizedBox(
+            width: width,
+            height: 30,
+            child: Center(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: fg,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
